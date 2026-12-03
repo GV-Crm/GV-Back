@@ -34,6 +34,12 @@ export const CATALOGO = [
   },
   {
     accion: 'gestionar',
+    recurso: 'Incapacidad',
+    modulo: 'Asistencias',
+    descripcion: 'Registrar y quitar las incapacidades de los trabajadores (fechas y leyenda)',
+  },
+  {
+    accion: 'gestionar',
     recurso: 'Empleado',
     modulo: 'Trabajadores',
     descripcion: 'Dar de alta, dar de baja o reactivar trabajadores',

@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { agruparPorEmpleadoYDia, diaAnterior, fechaLocal, hoy } from '@/lib/asistencias/calendario'
 import { planificarFaltas } from '@/lib/asistencias/jornada'
-import { cargarAsistencias, cargarMarcas, cargarVacaciones } from '@/lib/asistencias/registros'
+import { cargarAsistencias, cargarIncapacidades, cargarMarcas, cargarVacaciones } from '@/lib/asistencias/registros'
 
 const TAMANO_LOTE = 500
 
@@ -12,7 +12,7 @@ function errorRespuesta(mensaje: string, status: number) {
 
 /**
  * Guarda como falta (id_estado = 3) cada día laboral (lunes a sábado, ver jornada.ts) sin registros, sin marcas del
- * checador y fuera de sus vacaciones, desde el ingreso de cada empleado activo hasta ayer. Las faltas por llegar tarde no se guardan: se calculan.
+ * checador y fuera de sus vacaciones e incapacidades, desde el ingreso de cada empleado activo hasta ayer. Las faltas por llegar tarde no se guardan: se calculan.
  * Hoy no se procesa porque el día sigue en curso. Es idempotente: los días que ya tienen registro se saltan.
  * Con `?simular=1` solo informa lo que insertaría. Vercel Cron lo invoca con GET (ver vercel.json).
  */
@@ -43,10 +43,11 @@ export async function GET(req: NextRequest) {
   const desde = empleados.reduce((min, e) => (e.Ingreso < min ? e.Ingreso : min), empleados[0].Ingreso)
 
   // Un día con cualquier registro (de Asistencias o del checador) no es falta sin registros.
-  const [asistencias, marcas, vacaciones] = await Promise.all([
+  const [asistencias, marcas, vacaciones, incapacidades] = await Promise.all([
     cargarAsistencias(desde, hasta),
     cargarMarcas(desde, hasta, empleados.map((e) => e.PinChecador)),
     cargarVacaciones(desde, hasta),
+    cargarIncapacidades(desde, hasta),
   ])
   const idPorPin = new Map(empleados.map((e) => [e.PinChecador, e.id]))
   const diasConRegistro = new Set(agruparPorEmpleadoYDia(asistencias).keys())
@@ -54,8 +55,8 @@ export async function GET(req: NextRequest) {
     const id = idPorPin.get(Number(marca.PIN))
     if (id !== undefined) diasConRegistro.add(`${id}|${fechaLocal(marca.FechaHora)}`)
   }
-  // Los días de vacaciones tampoco son falta.
-  for (const periodo of vacaciones) {
+  // Los días de vacaciones y de incapacidad tampoco son falta.
+  for (const periodo of [...vacaciones, ...incapacidades]) {
     for (const fecha of periodo.Fechas) diasConRegistro.add(`${periodo.id_empleados}|${fecha}`)
   }
 

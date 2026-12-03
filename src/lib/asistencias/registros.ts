@@ -4,6 +4,7 @@ import {
   ventanaUtc,
   type Asistencia,
   type MarcaChecador,
+  type PeriodoIncapacidad,
   type PeriodoVacaciones,
   type PermisoSalida,
 } from './calendario'
@@ -48,12 +49,37 @@ export function cargarVacaciones(desde: string, hasta: string, idEmpleado?: numb
   })
 }
 
-/** Periodos de vacaciones agrupados por trabajador. */
-export function agruparVacacionesPorEmpleado(periodos: PeriodoVacaciones[]): Map<number, PeriodoVacaciones[]> {
-  const grupos = new Map<number, PeriodoVacaciones[]>()
+/** Incapacidades que tocan el rango. `idEmpleado` limita a un trabajador. */
+export async function cargarIncapacidades(desde: string, hasta: string, idEmpleado?: number): Promise<PeriodoIncapacidad[]> {
+  try {
+    return await todasLasFilas<PeriodoIncapacidad>((inicio, fin) => {
+      let consulta = createAdminClient()
+        .from('Incapacidades')
+        .select('id, id_empleados, Desde, Hasta, Fechas, Dias, Nota')
+        .lte('Desde', hasta)
+        .gte('Hasta', desde)
+      if (idEmpleado !== undefined) consulta = consulta.eq('id_empleados', idEmpleado)
+      return consulta.order('Desde').range(inicio, fin)
+    })
+  } catch (error) {
+    // Si todavía no se corre la migración 2026-12-03_incapacidades.sql, el calendario funciona igual, sin incapacidades.
+    if (error instanceof Error && error.message.includes("'public.Incapacidades'")) {
+      console.warn('Falta la tabla Incapacidades: corre supabase/migraciones/2026-12-03_incapacidades.sql')
+      return []
+    }
+    throw error
+  }
+}
+
+/** Periodos (de vacaciones o de incapacidad) agrupados por trabajador. */
+export function agruparPorEmpleado<T extends { id_empleados: number }>(periodos: T[]): Map<number, T[]> {
+  const grupos = new Map<number, T[]>()
   for (const p of periodos) grupos.set(p.id_empleados, [...(grupos.get(p.id_empleados) ?? []), p])
   return grupos
 }
+
+/** Periodos de vacaciones agrupados por trabajador. */
+export const agruparVacacionesPorEmpleado = agruparPorEmpleado<PeriodoVacaciones>
 
 /** Permisos de salida del rango. `idEmpleado` limita a un trabajador. */
 export async function cargarPermisosSalida(desde: string, hasta: string, idEmpleado?: number): Promise<PermisoSalida[]> {

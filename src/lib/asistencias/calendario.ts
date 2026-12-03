@@ -13,6 +13,7 @@ export const ID_ESTADO_FALTA_JUSTIFICADA = 4
  * - falta: día laboral sin registros, o llegó más de 1 hora tarde.
  * - justificada: falta marcada como "Falta Justificada".
  * - vacaciones: día laboral dentro de un periodo de vacaciones (tabla Vacaciones), sin checadas.
+ * - incapacidad: día laboral dentro de una incapacidad (tabla Incapacidades), sin checadas.
  * - pendiente: hoy, todavía sin registros y aún no pasa la hora límite de entrada.
  * - descanso: día sin jornada (domingo) y sin registros.
  */
@@ -25,6 +26,7 @@ export type EstadoDia =
   | 'falta'
   | 'justificada'
   | 'vacaciones'
+  | 'incapacidad'
   | 'pendiente'
   | 'descanso'
 
@@ -56,10 +58,22 @@ export type PeriodoVacaciones = {
   Nota: string | null
 }
 
-/** La solicitud de vacaciones que incluye esa fecha, si hay. */
-export function vacacionesDelDia(periodos: PeriodoVacaciones[], fecha: string): PeriodoVacaciones | null {
+/**
+ * Incapacidad (tabla Incapacidades): igual que vacaciones, con sus días exactos, que pueden ser salteados.
+ * `Nota` es la leyenda de la incapacidad (motivo, folio del IMSS…).
+ */
+export type PeriodoIncapacidad = PeriodoVacaciones
+
+/** El periodo (de vacaciones o de incapacidad) que incluye esa fecha, si hay. */
+export function periodoDelDia<T extends { Fechas: string[] }>(periodos: T[], fecha: string): T | null {
   return periodos.find((p) => p.Fechas.includes(fecha)) ?? null
 }
+
+/** La solicitud de vacaciones que incluye esa fecha, si hay. */
+export const vacacionesDelDia = periodoDelDia<PeriodoVacaciones>
+
+/** La incapacidad que incluye esa fecha, si hay. */
+export const incapacidadDelDia = periodoDelDia<PeriodoIncapacidad>
 
 /**
  * Permiso para salir antes (tabla PermisosSalida). Abre una ventana de `AutorizadoEn` a `VenceEn` (10 min):

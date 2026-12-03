@@ -6,6 +6,7 @@ import {
   ZONA_HORARIA,
   type Asistencia,
   type EstadoDia,
+  type PeriodoIncapacidad,
   type PeriodoVacaciones,
   type PermisoSalida,
 } from './calendario'
@@ -24,6 +25,7 @@ export const MINUTOS_PERMISO_SALIDA = 10
  *     Desde esa checada y hasta su última checada del día corre el tiempo extra, en minutos exactos.
  *     Si ese día cuenta como falta, no genera horas extra.
  *   - Vacaciones: un día laboral dentro de un periodo de vacaciones y sin checadas no es falta.
+ *   - Incapacidad: igual, un día laboral dentro de una incapacidad y sin checadas no es falta.
  *   - Permiso de salida: al autorizarlo se abren 10 min; la checada que haga en ese tiempo es su salida
  *     y el día queda como "permiso" (salió antes con permiso).
  *
@@ -104,6 +106,8 @@ export type ResultadoDia = {
   minutosExtra: number
   /** Periodo de vacaciones que incluye este día (aunque haya checado), o null. */
   vacaciones: PeriodoVacaciones | null
+  /** Incapacidad que incluye este día (aunque haya checado), o null. */
+  incapacidad: PeriodoIncapacidad | null
   /** Permiso de salida del día: el que usó, o el último que se le dio. null si no pidió. */
   permisoSalida: PermisoDelDia | null
 }
@@ -124,6 +128,7 @@ const MS_TOLERANCIA_RELOJ = 2 * 60_000
 /**
  * Evalúa un día de un trabajador. `ahora` sirve para el día de hoy: después de las 8:30 sin registros ya es falta.
  * `vacaciones` es el periodo de vacaciones que incluye el día, si hay. `permisos` son sus permisos de salida del día.
+ * `incapacidad` es la incapacidad que incluye el día, si hay.
  */
 export function evaluarDia(
   fecha: string,
@@ -133,6 +138,7 @@ export function evaluarDia(
   ahora: Date = new Date(),
   vacaciones: PeriodoVacaciones | null = null,
   permisos: PermisoSalida[] = [],
+  incapacidad: PeriodoIncapacidad | null = null,
 ): ResultadoDia {
   const horario = horarioDelDia(fecha)
   const checadas = checadasDelDia(registros.filter((r) => !esFaltaRegistrada(r)), marcas)
@@ -147,6 +153,7 @@ export function evaluarDia(
     extra: null,
     minutosExtra: 0,
     vacaciones,
+    incapacidad,
     permisoSalida: null,
   }
 
@@ -172,8 +179,9 @@ export function evaluarDia(
   }
 
   if (checadas.length === 0) {
-    // Las vacaciones mandan sobre una falta guardada antes de registrarlas.
-    if (horario && vacaciones) resultado.estado = 'vacaciones'
+    // La incapacidad y las vacaciones mandan sobre una falta guardada antes de registrarlas.
+    if (horario && incapacidad) resultado.estado = 'incapacidad'
+    else if (horario && vacaciones) resultado.estado = 'vacaciones'
     else if (justificada) resultado.estado = 'justificada'
     else if (!horario) resultado.estado = 'descanso'
     else if (fecha !== fechaHoy) resultado.estado = 'falta'

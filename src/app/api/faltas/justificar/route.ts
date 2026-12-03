@@ -12,7 +12,7 @@ import {
   type EstadoDia,
 } from '@/lib/asistencias/calendario'
 import { evaluarDia } from '@/lib/asistencias/jornada'
-import { cargarAsistencias, cargarMarcas, cargarVacaciones } from '@/lib/asistencias/registros'
+import { cargarAsistencias, cargarIncapacidades, cargarMarcas, cargarVacaciones } from '@/lib/asistencias/registros'
 
 function errorRespuesta(mensaje: string, status: number) {
   return NextResponse.json({ error: mensaje }, { status })
@@ -54,17 +54,19 @@ export async function POST(req: NextRequest) {
   if (!empleado) return errorRespuesta('No existe ese trabajador', 404)
   if (empleado.Ingreso && fecha < empleado.Ingreso) return errorRespuesta('La fecha es anterior a su ingreso', 400)
 
-  const [asistencias, marcas, vacaciones] = await Promise.all([
+  const [asistencias, marcas, vacaciones, incapacidades] = await Promise.all([
     cargarAsistencias(fecha, fecha, empleado.id),
     cargarMarcas(fecha, fecha, [empleado.PinChecador]),
     cargarVacaciones(fecha, fecha, empleado.id),
+    cargarIncapacidades(fecha, fecha, empleado.id),
   ])
   const delDia = asistencias.filter((a) => fechaDelRegistro(a) === fecha)
   const marcasDelDia = marcas.filter((m) => fechaLocal(m.FechaHora) === fecha).map((m) => m.FechaHora)
 
   // Se puede justificar un día sin registros o uno en el que llegó más de 1 hora tarde (los dos cuentan como falta).
-  const { estado } = evaluarDia(fecha, hoy(), delDia, marcasDelDia, new Date(), vacaciones[0] ?? null)
+  const { estado } = evaluarDia(fecha, hoy(), delDia, marcasDelDia, new Date(), vacaciones[0] ?? null, [], incapacidades[0] ?? null)
   if (estado === 'vacaciones') return errorRespuesta('Ese día está de vacaciones: no es una falta', 409)
+  if (estado === 'incapacidad') return errorRespuesta('Ese día tiene incapacidad: no es una falta', 409)
   if (!ESTADOS_JUSTIFICABLES.includes(estado)) {
     return errorRespuesta('Ese día no es una falta: tiene entrada a tiempo o con retardo', 409)
   }

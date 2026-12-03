@@ -109,6 +109,30 @@ comment on column public."Vacaciones"."Dias" is 'Cuántos días tiene "Fechas": 
 comment on column public."Vacaciones"."RegistradoPor" is 'Correo de la cuenta que registró el periodo.';
 comment on column public."Vacaciones"."Fechas" is 'Días exactos de vacaciones (laborables, sin repetir, en orden). Pueden ser salteados.';
 
+-- ---------- Incapacidades (días seguidos o salteados) ----------
+create table public."Incapacidades" (
+  id bigint generated always as identity primary key,
+  id_empleados bigint not null references public."Empleados"(id) on delete cascade,
+  "Desde" date not null,
+  "Hasta" date not null,
+  "Dias" smallint not null check ("Dias" > 0),
+  "Nota" text,
+  "RegistradoPor" text,
+  "RegistradoEn" timestamptz not null default now(),
+  "Fechas" date[] not null,
+  constraint "Incapacidades_check" check ("Hasta" >= "Desde"),
+  constraint "Incapacidades_Dias_igual_a_Fechas" check ("Dias" = cardinality("Fechas"))
+);
+create index "Incapacidades_empleado_fechas" on public."Incapacidades" (id_empleados, "Desde", "Hasta");
+
+comment on table public."Incapacidades" is 'Incapacidades (días seguidos o salteados). En el calendario esos días son "incapacidad", no falta.';
+comment on column public."Incapacidades"."Desde" is 'Primer día de "Fechas".';
+comment on column public."Incapacidades"."Hasta" is 'Último día de "Fechas".';
+comment on column public."Incapacidades"."Dias" is 'Cuántos días tiene "Fechas".';
+comment on column public."Incapacidades"."Nota" is 'Leyenda de la incapacidad: motivo, folio del IMSS, etc.';
+comment on column public."Incapacidades"."RegistradoPor" is 'Nombre (o correo) de la cuenta que la registró.';
+comment on column public."Incapacidades"."Fechas" is 'Días exactos de incapacidad (laborables, sin repetir, en orden). Pueden ser salteados.';
+
 -- ---------- Permisos para salir antes (ventana de 10 min para checar) ----------
 create table public."PermisosSalida" (
   id bigint generated always as identity primary key,
@@ -209,6 +233,7 @@ alter table public."Empleados" enable row level security;
 alter table public."Asistencias" enable row level security;
 alter table public."DatosPersonales" enable row level security;
 alter table public."Vacaciones" enable row level security;
+alter table public."Incapacidades" enable row level security;
 alter table public."PermisosSalida" enable row level security;
 alter table public."Roles" enable row level security;
 alter table public."PermisosRol" enable row level security;

@@ -1,7 +1,7 @@
 import { createAdminClient } from '@/lib/supabase/admin'
-import { fechaLocal, fechaDelRegistro, hoy, vacacionesDelDia } from './calendario'
+import { fechaLocal, fechaDelRegistro, hoy, incapacidadDelDia, vacacionesDelDia } from './calendario'
 import { evaluarDia, type ResultadoDia } from './jornada'
-import { cargarAsistencias, cargarMarcas, cargarPermisosSalida, cargarVacaciones } from './registros'
+import { cargarAsistencias, cargarIncapacidades, cargarMarcas, cargarPermisosSalida, cargarVacaciones } from './registros'
 
 /** El trabajador (activo) y cómo va su día de hoy, con sus permisos de salida. */
 export async function diaDeHoyDe(uuid: string): Promise<{ empleado: { id: number }; dia: ResultadoDia; fecha: string } | null> {
@@ -14,11 +14,12 @@ export async function diaDeHoyDe(uuid: string): Promise<{ empleado: { id: number
   if (!empleado || !empleado.Activo) return null
 
   const fecha = hoy()
-  const [asistencias, marcas, vacaciones, permisos] = await Promise.all([
+  const [asistencias, marcas, vacaciones, permisos, incapacidades] = await Promise.all([
     cargarAsistencias(fecha, fecha, empleado.id),
     cargarMarcas(fecha, fecha, [empleado.PinChecador]),
     cargarVacaciones(fecha, fecha, empleado.id),
     cargarPermisosSalida(fecha, fecha, empleado.id),
+    cargarIncapacidades(fecha, fecha, empleado.id),
   ])
   const dia = evaluarDia(
     fecha,
@@ -28,6 +29,7 @@ export async function diaDeHoyDe(uuid: string): Promise<{ empleado: { id: number
     new Date(),
     vacacionesDelDia(vacaciones, fecha),
     permisos,
+    incapacidadDelDia(incapacidades, fecha),
   )
   return { empleado, dia, fecha }
 }
