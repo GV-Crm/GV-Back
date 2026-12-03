@@ -86,6 +86,12 @@ export const CATALOGO = [
     modulo: 'Inventario',
     descripcion: 'Ver el módulo de inventario',
   },
+  {
+    accion: 'ver',
+    recurso: 'Finanzas',
+    modulo: 'Finanzas',
+    descripcion: 'Ver el módulo de finanzas',
+  },
 ] as const
 
 export type Accion = (typeof CATALOGO)[number]['accion']
