@@ -104,6 +104,12 @@ export const CATALOGO = [
     modulo: 'Finanzas',
     descripcion: 'Ver el módulo de finanzas',
   },
+  {
+    accion: 'editar',
+    recurso: 'Finanzas',
+    modulo: 'Finanzas',
+    descripcion: 'Registrar y cambiar cuánto se le paga a cada trabajador (mensual y semanal)',
+  },
 ] as const
 
 export type Accion = (typeof CATALOGO)[number]['accion']

@@ -86,6 +86,20 @@ comment on column public."DatosPersonales"."ContactosEmergencia" is 'Lista de { 
 comment on column public."DatosPersonales"."ActualizadoPor" is 'Correo de la cuenta que hizo el último cambio.';
 comment on column public."DatosPersonales"."SalarioDiario" is 'Salario diario en pesos, para calcular la prima vacacional.';
 
+-- ---------- Sueldos (1 a 1 con Empleados; se editan en Finanzas) ----------
+create table public."Sueldos" (
+  id_empleados bigint primary key references public."Empleados"(id) on delete cascade,
+  "SueldoMensual" numeric(12, 2) not null check ("SueldoMensual" >= 0),
+  "SueldoSemanal" numeric(12, 2) not null check ("SueldoSemanal" >= 0),
+  "ActualizadoEn" timestamptz not null default now(),
+  "ActualizadoPor" text
+);
+
+comment on table public."Sueldos" is 'Cuánto se le paga a cada trabajador, al mes y a la semana (pesos MXN). Se edita en Finanzas.';
+comment on column public."Sueldos"."SueldoMensual" is 'Pago mensual en pesos.';
+comment on column public."Sueldos"."SueldoSemanal" is 'Pago semanal en pesos.';
+comment on column public."Sueldos"."ActualizadoPor" is 'Nombre (o correo) de la cuenta que lo cambió por última vez.';
+
 -- ---------- Vacaciones (días seguidos o salteados) ----------
 create table public."Vacaciones" (
   id bigint generated always as identity primary key,
@@ -258,6 +272,7 @@ alter table public."PermisosRol" enable row level security;
 alter table public."Checadores" enable row level security;
 alter table public."MarcasChecador" enable row level security;
 alter table public."Empresa" enable row level security;
+alter table public."Sueldos" enable row level security;
 
 -- ---------- Storage: fotos de perfil (WebP, máximo 1 MB, públicas) ----------
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
