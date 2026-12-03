@@ -17,11 +17,16 @@ export const MINUTOS_PERMISO_SALIDA = 10
 /*
  * Reglas del horario de trabajo.
  *
+ * Cada trabajador tiene su horario por día de la semana (tabla HorariosEmpleado, con la fecha desde la que aplica).
+ * Si no tiene uno, se usa el horario general:
+ *
  *   Lunes a viernes: 8:00 a 18:00.   Sábado: 8:00 a 14:00.   Domingo: descanso.
  *
- *   - Retardo:   la entrada es después de las 8:15.
- *   - Falta:     la entrada es después de las 8:30 (aunque haya trabajado), o un día laboral sin registros.
- *   - Horas extra: el trabajador checa su salida y VUELVE A CHECAR después de las 18:10 (sábado 14:10).
+ * Las tolerancias se cuentan desde SU hora de entrada y de salida (con el general: 8:15, 8:30 y 18:10):
+ *   - Retardo:   la entrada es más de 15 min después de su hora de entrada.
+ *   - Falta:     la entrada es más de 30 min después de su hora de entrada (aunque haya trabajado), o un día
+ *                laboral sin registros.
+ *   - Horas extra: el trabajador checa su salida y VUELVE A CHECAR más de 10 min después de su hora de salida.
  *     Desde esa checada y hasta su última checada del día corre el tiempo extra, en minutos exactos.
  *     Si ese día cuenta como falta, no genera horas extra.
  *   - Vacaciones: un día laboral dentro de un periodo de vacaciones y sin checadas no es falta.
@@ -33,9 +38,24 @@ export const MINUTOS_PERMISO_SALIDA = 10
  * marcas del checador. Se ordenan por hora: la primera es la entrada y la última, la salida.
  */
 
-const ENTRADA = 8 * 60
-const SALIDA_ENTRE_SEMANA = 18 * 60
-const SALIDA_SABADO = 14 * 60
+/** Entrada y salida de un día, en minutos desde la medianoche. null = día de descanso. */
+export type HorarioDia = { entrada: number; salida: number } | null
+/** Horario de una semana: 7 días, el índice es el día de la semana (0 = domingo, 6 = sábado). */
+export type HorarioSemanal = HorarioDia[]
+/** Un horario de un trabajador y la fecha desde la que aplica. Aplica hasta que empieza el siguiente. */
+export type VersionHorario = { vigenteDesde: string; dias: HorarioSemanal }
+
+const ENTRE_SEMANA: HorarioDia = { entrada: 8 * 60, salida: 18 * 60 }
+/** Horario de quien no tiene uno propio: lunes a viernes 8 a 18, sábado 8 a 14, domingo descanso. */
+export const HORARIO_GENERAL: HorarioSemanal = [
+  null,
+  ENTRE_SEMANA,
+  ENTRE_SEMANA,
+  ENTRE_SEMANA,
+  ENTRE_SEMANA,
+  ENTRE_SEMANA,
+  { entrada: 8 * 60, salida: 14 * 60 },
+]
 
 export const MINUTOS_TOLERANCIA_RETARDO = 15
 export const MINUTOS_PARA_FALTA = 30
@@ -44,18 +64,30 @@ export const MINUTOS_TOLERANCIA_EXTRA = 10
 /** Dos checadas con menos de esto de diferencia cuentan como una (la persona checó dos veces seguidas). */
 const MINUTOS_CHECADA_REPETIDA = 5
 
-/** Hora de entrada y de salida de un día, en minutos desde la medianoche. null = día de descanso. */
-export function horarioDelDia(fecha: string): { entrada: number; salida: number } | null {
-  const diaSemana = new Date(`${fecha}T00:00:00Z`).getUTCDay()
-  if (diaSemana >= 1 && diaSemana <= 5) return { entrada: ENTRADA, salida: SALIDA_ENTRE_SEMANA }
-  if (diaSemana === 6) return { entrada: ENTRADA, salida: SALIDA_SABADO }
-  return null
+/** El horario semanal que aplica en una fecha: la última versión que empezó en o antes de ese día (o el general). */
+export function horarioSemanalEn(fecha: string, versiones: VersionHorario[] = []): HorarioSemanal {
+  let semana = HORARIO_GENERAL
+  for (const v of versiones) if (v.vigenteDesde <= fecha) semana = v.dias
+  return semana
 }
 
-/** Días laborables (lunes a sábado) entre dos fechas, incluidas. */
-export function diasLaborablesEntre(desde: string, hasta: string): string[] {
-  return rangoDeFechas(desde, hasta).filter((fecha) => horarioDelDia(fecha) !== null)
+/**
+ * Hora de entrada y de salida de un día, en minutos desde la medianoche. null = día de descanso.
+ * `versiones` son los horarios del trabajador, ordenados por `vigenteDesde`; sin ellas se usa el general.
+ */
+export function horarioDelDia(fecha: string, versiones: VersionHorario[] = []): HorarioDia {
+  const diaSemana = new Date(`${fecha}T00:00:00Z`).getUTCDay()
+  return horarioSemanalEn(fecha, versiones)[diaSemana] ?? null
 }
+
+/** Días laborables (los que tienen horario) entre dos fechas, incluidas. */
+export function diasLaborablesEntre(desde: string, hasta: string, versiones: VersionHorario[] = []): string[] {
+  return rangoDeFechas(desde, hasta).filter((fecha) => horarioDelDia(fecha, versiones) !== null)
+}
+
+/** 480 → "08:00" */
+export const textoHora = (minutos: number) =>
+  `${String(Math.floor(minutos / 60)).padStart(2, '0')}:${String(minutos % 60).padStart(2, '0')}`
 
 const formatoHora = new Intl.DateTimeFormat('en-GB', {
   timeZone: ZONA_HORARIA,
@@ -126,9 +158,10 @@ export type PermisoDelDia = {
 const MS_TOLERANCIA_RELOJ = 2 * 60_000
 
 /**
- * Evalúa un día de un trabajador. `ahora` sirve para el día de hoy: después de las 8:30 sin registros ya es falta.
- * `vacaciones` es el periodo de vacaciones que incluye el día, si hay. `permisos` son sus permisos de salida del día.
- * `incapacidad` es la incapacidad que incluye el día, si hay.
+ * Evalúa un día de un trabajador. `ahora` sirve para el día de hoy: 30 min después de su hora de entrada sin
+ * registros ya es falta. `vacaciones` es el periodo de vacaciones que incluye el día, si hay. `permisos` son sus
+ * permisos de salida del día. `incapacidad` es la incapacidad que incluye el día, si hay.
+ * `horario` es su horario de ese día (ver horarioDelDia); si no se pasa, se usa el general.
  */
 export function evaluarDia(
   fecha: string,
@@ -139,8 +172,8 @@ export function evaluarDia(
   vacaciones: PeriodoVacaciones | null = null,
   permisos: PermisoSalida[] = [],
   incapacidad: PeriodoIncapacidad | null = null,
+  horario: HorarioDia = horarioDelDia(fecha),
 ): ResultadoDia {
-  const horario = horarioDelDia(fecha)
   const checadas = checadasDelDia(registros.filter((r) => !esFaltaRegistrada(r)), marcas)
   const justificada = registros.some((r) => r.id_estado === ID_ESTADO_FALTA_JUSTIFICADA)
   const resultado: ResultadoDia = {
@@ -222,7 +255,7 @@ export function evaluarDia(
     resultado.retardo = tarde > MINUTOS_TOLERANCIA_RETARDO
 
     if (tarde > MINUTOS_PARA_FALTA) {
-      // Llegó más de una hora tarde: cuenta como falta y no genera horas extra.
+      // Llegó más de 30 min después de su hora de entrada: cuenta como falta y no genera horas extra.
       resultado.estado = justificada ? 'justificada' : 'falta'
       resultado.extra = null
       resultado.minutosExtra = 0
@@ -240,17 +273,22 @@ export function evaluarDia(
 export type FaltaNueva = Pick<Asistencia, 'id_empleados' | 'id_estado'> & { Fecha: string }
 
 /**
- * Días laborales sin ningún registro (ni asistencia, ni marca del checador, ni falta ya guardada) desde el
- * ingreso de cada empleado hasta `hasta`. `diasConRegistro` tiene claves "idEmpleado|fecha".
+ * Días laborales (según el horario de cada quien) sin ningún registro (ni asistencia, ni marca del checador, ni falta
+ * ya guardada) desde el ingreso de cada empleado hasta `hasta`. `diasConRegistro` tiene claves "idEmpleado|fecha".
+ * `horarios` tiene las versiones de horario de cada empleado; el que no tenga usa el general.
  */
 export function planificarFaltas(
   empleados: { id: number; Ingreso: string }[],
   diasConRegistro: Set<string>,
   hasta: string,
+  horarios: Map<number, VersionHorario[]> = new Map(),
 ): FaltaNueva[] {
   return empleados.flatMap((empleado) =>
     rangoDeFechas(empleado.Ingreso, hasta)
-      .filter((fecha) => horarioDelDia(fecha) !== null && !diasConRegistro.has(`${empleado.id}|${fecha}`))
+      .filter(
+        (fecha) =>
+          horarioDelDia(fecha, horarios.get(empleado.id)) !== null && !diasConRegistro.has(`${empleado.id}|${fecha}`),
+      )
       .map((fecha) => ({ id_empleados: empleado.id, id_estado: ID_ESTADO_FALTA, Fecha: fecha })),
   )
 }

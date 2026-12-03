@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { autorizar } from '@/lib/supabase/auth'
 import { fechaCorta as corta, fechasOcupadas, leerFechasSolicitud } from '@/lib/asistencias/solicitud-fechas'
+import { cargarHorarios } from '@/lib/asistencias/registros'
 
 /** Una incapacidad larga (p. ej. por maternidad o un accidente) puede pasar de un mes: hasta un año de días laborables. */
 const MAX_DIAS = 320
@@ -26,12 +27,6 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null)
   if (typeof body?.uuid !== 'string') return errorRespuesta('Falta el trabajador (uuid)', 400)
 
-  const leidas = leerFechasSolicitud(body, MAX_DIAS)
-  if ('error' in leidas) return errorRespuesta(leidas.error, 400)
-  const { fechas } = leidas
-  const desde = fechas[0]
-  const hasta = fechas[fechas.length - 1]
-
   const nota = typeof body.nota === 'string' ? body.nota.trim() : ''
   if (nota.length > MAX_NOTA) return errorRespuesta(`La leyenda puede tener máximo ${MAX_NOTA} caracteres`, 400)
 
@@ -39,6 +34,14 @@ export async function POST(req: NextRequest) {
   const { data: empleado, error } = await supabase.from('Empleados').select('id, Ingreso').eq('Uuid', body.uuid).maybeSingle()
   if (error) return errorRespuesta(error.message, 500)
   if (!empleado) return errorRespuesta('No existe ese trabajador', 404)
+
+  // Los días laborables son los de su horario (sus días de descanso no cuentan).
+  const horarios = (await cargarHorarios(empleado.id)).get(empleado.id) ?? []
+  const leidas = leerFechasSolicitud(body, MAX_DIAS, horarios)
+  if ('error' in leidas) return errorRespuesta(leidas.error, 400)
+  const { fechas } = leidas
+  const desde = fechas[0]
+  const hasta = fechas[fechas.length - 1]
   if (empleado.Ingreso && desde < empleado.Ingreso) return errorRespuesta(`El ${corta(desde)} es antes de su fecha de ingreso`, 400)
 
   const [enIncapacidad, enVacaciones] = await Promise.all([

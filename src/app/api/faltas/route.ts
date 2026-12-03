@@ -5,6 +5,7 @@ import { planificarFaltas } from '@/lib/asistencias/jornada'
 import {
   cargarAsistencias,
   cargarChecadasManuales,
+  cargarHorarios,
   cargarIncapacidades,
   cargarMarcas,
   cargarVacaciones,
@@ -17,7 +18,7 @@ function errorRespuesta(mensaje: string, status: number) {
 }
 
 /**
- * Guarda como falta (id_estado = 3) cada día laboral (lunes a sábado, ver jornada.ts) sin registros, sin marcas del
+ * Guarda como falta (id_estado = 3) cada día laboral (según el horario de cada trabajador, ver jornada.ts) sin registros, sin marcas del
  * checador y fuera de sus vacaciones e incapacidades, desde el ingreso de cada empleado activo hasta ayer. Las faltas por llegar tarde no se guardan: se calculan.
  * Hoy no se procesa porque el día sigue en curso. Es idempotente: los días que ya tienen registro se saltan.
  * Con `?simular=1` solo informa lo que insertaría. Vercel Cron lo invoca con GET (ver vercel.json).
@@ -49,12 +50,13 @@ export async function GET(req: NextRequest) {
   const desde = empleados.reduce((min, e) => (e.Ingreso < min ? e.Ingreso : min), empleados[0].Ingreso)
 
   // Un día con cualquier registro (de Asistencias o del checador) no es falta sin registros.
-  const [asistencias, marcas, vacaciones, incapacidades, manuales] = await Promise.all([
+  const [asistencias, marcas, vacaciones, incapacidades, manuales, horarios] = await Promise.all([
     cargarAsistencias(desde, hasta),
     cargarMarcas(desde, hasta, empleados.map((e) => e.PinChecador)),
     cargarVacaciones(desde, hasta),
     cargarIncapacidades(desde, hasta),
     cargarChecadasManuales(desde, hasta),
+    cargarHorarios(),
   ])
   const idPorPin = new Map(empleados.map((e) => [e.PinChecador, e.id]))
   const diasConRegistro = new Set(agruparPorEmpleadoYDia(asistencias).keys())
@@ -69,7 +71,7 @@ export async function GET(req: NextRequest) {
     for (const fecha of periodo.Fechas) diasConRegistro.add(`${periodo.id_empleados}|${fecha}`)
   }
 
-  const faltas = planificarFaltas(empleados, diasConRegistro, hasta)
+  const faltas = planificarFaltas(empleados, diasConRegistro, hasta, horarios)
 
   if (!simular) {
     for (let i = 0; i < faltas.length; i += TAMANO_LOTE) {

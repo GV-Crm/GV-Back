@@ -33,6 +33,12 @@ export const CATALOGO = [
     descripcion: 'Registrar a mano la entrada, la salida y el tiempo extra cuando el checador falló',
   },
   {
+    accion: 'editar',
+    recurso: 'Horario',
+    modulo: 'Asistencias',
+    descripcion: 'Asignar y cambiar el horario de entrada y salida de cada trabajador',
+  },
+  {
     accion: 'gestionar',
     recurso: 'Vacaciones',
     modulo: 'Asistencias',

@@ -1,5 +1,5 @@
 import { esFechaValida } from './calendario'
-import { diasLaborablesEntre, horarioDelDia } from './jornada'
+import { diasLaborablesEntre, horarioDelDia, type VersionHorario } from './jornada'
 
 /** "lun 21 oct" para los mensajes de error. */
 export const fechaCorta = (fecha: string) =>
@@ -7,27 +7,32 @@ export const fechaCorta = (fecha: string) =>
 
 /**
  * Las fechas de una solicitud (vacaciones o incapacidad): días sueltos (`fechas`) o un rango (`desde`/`hasta`,
- * se toman sus días laborables). Devuelve las fechas en orden y sin repetir, o el motivo por el que no sirven.
+ * se toman sus días laborables según su horario, `versiones`). Devuelve las fechas en orden y sin repetir, o el motivo
+ * por el que no sirven.
  */
-export function leerFechasSolicitud(body: Record<string, unknown>, maxDias: number): { fechas: string[] } | { error: string } {
+export function leerFechasSolicitud(
+  body: Record<string, unknown>,
+  maxDias: number,
+  versiones: VersionHorario[] = [],
+): { fechas: string[] } | { error: string } {
   let fechas: string[]
   if (Array.isArray(body.fechas)) {
     if (!body.fechas.every((f) => typeof f === 'string' && esFechaValida(f))) {
       return { error: 'Las fechas deben tener formato YYYY-MM-DD' }
     }
     fechas = [...new Set(body.fechas as string[])].sort()
-    const domingo = fechas.find((f) => horarioDelDia(f) === null)
-    if (domingo) return { error: `El ${fechaCorta(domingo)} es domingo: no es día laborable` }
+    const descanso = fechas.find((f) => horarioDelDia(f, versiones) === null)
+    if (descanso) return { error: `El ${fechaCorta(descanso)} es su día de descanso: no es día laborable` }
   } else if (typeof body.desde === 'string' && typeof body.hasta === 'string') {
     if (!esFechaValida(body.desde) || !esFechaValida(body.hasta)) return { error: 'Las fechas deben tener formato YYYY-MM-DD' }
     if (body.desde > body.hasta) return { error: 'La fecha de inicio debe ser anterior o igual a la de fin' }
     if (Date.parse(body.hasta) - Date.parse(body.desde) > 366 * 86_400_000) return { error: 'El rango no puede pasar de un año' }
-    fechas = diasLaborablesEntre(body.desde, body.hasta)
+    fechas = diasLaborablesEntre(body.desde, body.hasta, versiones)
   } else {
     return { error: 'Se espera { uuid, fechas: [...] } o { uuid, desde, hasta }' }
   }
 
-  if (fechas.length === 0) return { error: 'Elige al menos un día laborable (de lunes a sábado)' }
+  if (fechas.length === 0) return { error: 'Elige al menos un día laborable (según su horario)' }
   if (fechas.length > maxDias) return { error: `Una solicitud puede tener máximo ${maxDias} días` }
   return { fechas }
 }

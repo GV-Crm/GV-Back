@@ -12,10 +12,11 @@ import {
   ID_ESTADO_FALTA_JUSTIFICADA,
   type EstadoDia,
 } from '@/lib/asistencias/calendario'
-import { evaluarDia } from '@/lib/asistencias/jornada'
+import { evaluarDia, horarioDelDia } from '@/lib/asistencias/jornada'
 import {
   cargarAsistencias,
   cargarChecadasManuales,
+  cargarHorarios,
   cargarIncapacidades,
   cargarMarcas,
   cargarVacaciones,
@@ -61,18 +62,29 @@ export async function POST(req: NextRequest) {
   if (!empleado) return errorRespuesta('No existe ese trabajador', 404)
   if (empleado.Ingreso && fecha < empleado.Ingreso) return errorRespuesta('La fecha es anterior a su ingreso', 400)
 
-  const [asistencias, marcas, vacaciones, incapacidades, manuales] = await Promise.all([
+  const [asistencias, marcas, vacaciones, incapacidades, manuales, horarios] = await Promise.all([
     cargarAsistencias(fecha, fecha, empleado.id),
     cargarMarcas(fecha, fecha, [empleado.PinChecador]),
     cargarVacaciones(fecha, fecha, empleado.id),
     cargarIncapacidades(fecha, fecha, empleado.id),
     cargarChecadasManuales(fecha, fecha, empleado.id),
+    cargarHorarios(empleado.id),
   ])
   const delDia = asistencias.filter((a) => fechaDelRegistro(a) === fecha)
   const marcasDelDia = marcas.filter((m) => fechaLocal(m.FechaHora) === fecha).map((m) => m.FechaHora)
 
-  // Se puede justificar un día sin registros o uno en el que llegó más de 1 hora tarde (los dos cuentan como falta).
-  const { estado } = evaluarDia(fecha, hoy(), [...delDia, ...checadasComoRegistros(manuales)], marcasDelDia, new Date(), vacaciones[0] ?? null, [], incapacidades[0] ?? null)
+  // Se puede justificar un día sin registros o uno en el que llegó más de 30 min tarde (los dos cuentan como falta).
+  const { estado } = evaluarDia(
+    fecha,
+    hoy(),
+    [...delDia, ...checadasComoRegistros(manuales)],
+    marcasDelDia,
+    new Date(),
+    vacaciones[0] ?? null,
+    [],
+    incapacidades[0] ?? null,
+    horarioDelDia(fecha, horarios.get(empleado.id)),
+  )
   if (estado === 'vacaciones') return errorRespuesta('Ese día está de vacaciones: no es una falta', 409)
   if (estado === 'incapacidad') return errorRespuesta('Ese día tiene incapacidad: no es una falta', 409)
   if (!ESTADOS_JUSTIFICABLES.includes(estado)) {

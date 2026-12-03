@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { autorizar } from '@/lib/supabase/auth'
-import { horarioDelDia, minutosDelDia, MINUTOS_PERMISO_SALIDA } from '@/lib/asistencias/jornada'
+import { minutosDelDia, MINUTOS_PERMISO_SALIDA } from '@/lib/asistencias/jornada'
 import { diaDeHoyDe, horaLocal } from '@/lib/asistencias/permisos-salida'
 
 const MAX_MOTIVO = 200
@@ -26,10 +26,9 @@ export async function POST(req: NextRequest) {
 
   const hoy = await diaDeHoyDe(body.uuid)
   if (!hoy) return errorRespuesta('No existe ese trabajador o está dado de baja', 404)
-  const { empleado, dia, fecha } = hoy
+  const { empleado, dia, fecha, horario } = hoy
 
-  const horario = horarioDelDia(fecha)
-  if (!horario) return errorRespuesta('Hoy no es día laboral', 409)
+  if (!horario) return errorRespuesta('Hoy es su día de descanso', 409)
   const ahora = new Date()
   // Solo para probar en local fuera de horario: PRUEBA_PERMISO_SIN_HORARIO=1 en .env (en producción no aplica).
   const sinHorario = process.env.NODE_ENV !== 'production' && process.env.PRUEBA_PERMISO_SIN_HORARIO === '1'

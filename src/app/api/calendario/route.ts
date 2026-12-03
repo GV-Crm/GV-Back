@@ -11,7 +11,7 @@ import {
   rangoDeFechas,
   vacacionesDelDia,
 } from '@/lib/asistencias/calendario'
-import { evaluarDia } from '@/lib/asistencias/jornada'
+import { evaluarDia, horarioDelDia, horarioSemanalEn, textoHora, type HorarioDia } from '@/lib/asistencias/jornada'
 import {
   agruparChecadasPorEmpleadoYDia,
   agruparPermisosPorEmpleadoYDia,
@@ -19,6 +19,7 @@ import {
   agruparVacacionesPorEmpleado,
   cargarAsistencias,
   cargarChecadasManuales,
+  cargarHorarios,
   cargarIncapacidades,
   cargarMarcas,
   cargarPermisosSalida,
@@ -26,6 +27,9 @@ import {
 } from '@/lib/asistencias/registros'
 
 const MAX_DIAS = 31
+
+/** { entrada: '08:00', salida: '18:00' } o null (descanso). */
+const horarioTexto = (h: HorarioDia) => (h ? { entrada: textoHora(h.entrada), salida: textoHora(h.salida) } : null)
 
 function errorRespuesta(mensaje: string, status: number) {
   return NextResponse.json({ error: mensaje }, { status })
@@ -39,6 +43,8 @@ function errorRespuesta(mensaje: string, status: number) {
  * Cada trabajador trae sus `totales` del rango (asistencias, retardos, faltas, vacaciones, incapacidades, permisos y
  * minutos extra) y sus periodos de `vacaciones` e `incapacidades` que tocan el rango pedido, aunque sean futuros
  * (así se ven los programados).
+ * Cada día se califica con el horario que tenía el trabajador ese día y lo trae en `horario` ({ entrada, salida } o null
+ * si era descanso). Cada trabajador trae también su `horarioSemanal` de hoy (7 días, 0 = domingo).
  * Los días futuros no se evalúan: un rango que empieza después de hoy regresa `dias` vacío.
  */
 export async function GET(req: NextRequest) {
@@ -78,13 +84,14 @@ export async function GET(req: NextRequest) {
   if (uuid && empleadosRes.data.length === 0) return NextResponse.json({ hoy: fechaHoy, desde, hasta, empleados: [] })
 
   const idEmpleado = uuid ? empleadosRes.data[0].id : undefined
-  const [asistencias, marcas, vacaciones, permisos, incapacidades, manuales] = await Promise.all([
+  const [asistencias, marcas, vacaciones, permisos, incapacidades, manuales, horarios] = await Promise.all([
     dias.length ? cargarAsistencias(desde, hasta, idEmpleado) : [],
     dias.length ? cargarMarcas(desde, hasta, empleadosRes.data.map((e) => e.PinChecador)) : [],
     cargarVacaciones(desde, hastaPedido, idEmpleado),
     dias.length ? cargarPermisosSalida(desde, hasta, idEmpleado) : [],
     cargarIncapacidades(desde, hastaPedido, idEmpleado),
     dias.length ? cargarChecadasManuales(desde, hasta, idEmpleado) : [],
+    cargarHorarios(idEmpleado),
   ])
   const registrosPorDia = agruparPorEmpleadoYDia(asistencias)
   const marcasPorDia = agruparMarcasPorPinYDia(marcas)
@@ -97,6 +104,7 @@ export async function GET(req: NextRequest) {
     const totales = { asistencias: 0, retardos: 0, faltas: 0, vacaciones: 0, incapacidades: 0, permisos: 0, minutosExtra: 0 }
     const susVacaciones = vacacionesPorEmpleado.get(empleado.id) ?? []
     const susIncapacidades = incapacidadesPorEmpleado.get(empleado.id) ?? []
+    const susHorarios = horarios.get(empleado.id) ?? []
     // Antes de su ingreso el empleado no podía asistir, así que esos días no se evalúan.
     const diasDelEmpleado = dias
       .filter((fecha) => !empleado.Ingreso || fecha >= empleado.Ingreso)
@@ -105,6 +113,7 @@ export async function GET(req: NextRequest) {
         const marcasDelDia = marcasPorDia.get(`${empleado.PinChecador}|${fecha}`) ?? []
         const permisosDelDia = permisosPorDia.get(`${empleado.id}|${fecha}`) ?? []
         const checadasManuales = manualesPorDia.get(`${empleado.id}|${fecha}`) ?? []
+        const horario = horarioDelDia(fecha, susHorarios)
         const dia = evaluarDia(
           fecha,
           fechaHoy,
@@ -114,6 +123,7 @@ export async function GET(req: NextRequest) {
           vacacionesDelDia(susVacaciones, fecha),
           permisosDelDia,
           incapacidadDelDia(susIncapacidades, fecha),
+          horario,
         )
         if (['asistio', 'retardo', 'permiso', 'sin_salida', 'sin_entrada'].includes(dia.estado)) totales.asistencias++
         if (dia.estado === 'permiso') totales.permisos++
@@ -122,9 +132,10 @@ export async function GET(req: NextRequest) {
         if (dia.estado === 'vacaciones') totales.vacaciones++
         if (dia.estado === 'incapacidad') totales.incapacidades++
         totales.minutosExtra += dia.minutosExtra
-        return { fecha, ...dia, registros, checadasManuales }
+        return { fecha, ...dia, horario: horarioTexto(horario), registros, checadasManuales }
       })
-    return { ...empleado, totales, vacaciones: susVacaciones, incapacidades: susIncapacidades, dias: diasDelEmpleado }
+    const horarioSemanal = horarioSemanalEn(fechaHoy, susHorarios).map(horarioTexto)
+    return { ...empleado, totales, horarioSemanal, vacaciones: susVacaciones, incapacidades: susIncapacidades, dias: diasDelEmpleado }
   })
 
   return NextResponse.json({ hoy: fechaHoy, desde, hasta, empleados })

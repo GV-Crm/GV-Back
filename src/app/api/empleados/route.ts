@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest} from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { autorizar, sinPermiso } from '@/lib/supabase/auth'
 import { esFechaValida } from '@/lib/asistencias/calendario'
+import { HORARIO_GENERAL, textoHora } from '@/lib/asistencias/jornada'
 import { areaDelCatalogo, limpiarNombreArea } from '@/lib/empleados/areas'
 import {
   DuplicadoError,
@@ -93,6 +94,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: err instanceof Error ? err.message : 'No se pudo dar de alta' }, { status })
     }
   }
+
+  // Se le asigna el horario general desde su ingreso; después se puede cambiar en su horario.
+  const { error: errorHorario } = await supabase.from('HorariosEmpleado').insert(
+    HORARIO_GENERAL.map((dia, i) => ({
+      id_empleados: data.id,
+      VigenteDesde: ingreso,
+      DiaSemana: i,
+      Entrada: dia ? textoHora(dia.entrada) : null,
+      Salida: dia ? textoHora(dia.salida) : null,
+      RegistradoPor: 'Horario general',
+    })),
+  )
+  // Sin horario propio igual se usa el general, así que el alta no se deshace por esto.
+  if (errorHorario) console.error('No se pudo asignar el horario general:', errorHorario.message)
 
   return NextResponse.json(data, { status: 201 })
 }

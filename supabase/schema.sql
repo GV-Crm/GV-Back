@@ -100,6 +100,30 @@ comment on column public."Sueldos"."SueldoMensual" is 'Pago mensual en pesos.';
 comment on column public."Sueldos"."SueldoSemanal" is 'Pago semanal en pesos.';
 comment on column public."Sueldos"."ActualizadoPor" is 'Nombre (o correo) de la cuenta que lo cambió por última vez.';
 
+-- ---------- Horario de cada trabajador (versiones por fecha) ----------
+-- Una fila por trabajador, por fecha desde la que aplica y por día de la semana (0 = domingo … 6 = sábado).
+-- Un día sin Entrada ni Salida es de descanso. Cambiar el horario agrega otra "versión" (otra VigenteDesde):
+-- así los días anteriores se siguen calificando con el horario que tenían.
+create table public."HorariosEmpleado" (
+  id_empleados bigint not null references public."Empleados"(id) on delete cascade,
+  "VigenteDesde" date not null,
+  "DiaSemana" smallint not null check ("DiaSemana" between 0 and 6),
+  "Entrada" time,
+  "Salida" time,
+  "RegistradoPor" text,
+  "RegistradoEn" timestamptz not null default now(),
+  primary key (id_empleados, "VigenteDesde", "DiaSemana"),
+  constraint "HorariosEmpleado_entrada_y_salida" check (("Entrada" is null) = ("Salida" is null)),
+  constraint "HorariosEmpleado_salida_despues" check ("Entrada" is null or "Salida" > "Entrada")
+);
+
+comment on table public."HorariosEmpleado" is 'Horario de entrada y salida de cada trabajador por día de la semana, desde VigenteDesde hasta la siguiente versión. Sin filas se usa el general (L-V 8 a 18, S 8 a 14).';
+comment on column public."HorariosEmpleado"."VigenteDesde" is 'Primer día en que aplica este horario.';
+comment on column public."HorariosEmpleado"."DiaSemana" is '0 = domingo, 1 = lunes … 6 = sábado.';
+comment on column public."HorariosEmpleado"."Entrada" is 'Hora de entrada (hora de México). Sin entrada ni salida = día de descanso.';
+comment on column public."HorariosEmpleado"."Salida" is 'Hora de salida (hora de México). Debe ser después de la entrada.';
+comment on column public."HorariosEmpleado"."RegistradoPor" is 'Nombre (o correo) de la cuenta que lo asignó.';
+
 -- ---------- Vacaciones (días seguidos o salteados) ----------
 create table public."Vacaciones" (
   id bigint generated always as identity primary key,
@@ -273,6 +297,7 @@ alter table public."Checadores" enable row level security;
 alter table public."MarcasChecador" enable row level security;
 alter table public."Empresa" enable row level security;
 alter table public."Sueldos" enable row level security;
+alter table public."HorariosEmpleado" enable row level security;
 
 -- ---------- Storage: fotos de perfil (WebP, máximo 1 MB, públicas) ----------
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)

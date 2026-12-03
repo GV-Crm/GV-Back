@@ -3,7 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { autorizar } from '@/lib/supabase/auth'
 import { esFechaValida, hoy, instanteLocal, type TipoChecadaManual } from '@/lib/asistencias/calendario'
 import { horarioDelDia, MINUTOS_TOLERANCIA_EXTRA } from '@/lib/asistencias/jornada'
-import { cargarChecadasManuales } from '@/lib/asistencias/registros'
+import { cargarChecadasManuales, cargarHorarios } from '@/lib/asistencias/registros'
 
 const MAX_MOTIVO = 200
 /** El reloj del servidor y el de quien captura pueden ir un poco desfasados. */
@@ -30,7 +30,7 @@ const formatoHora = (minutos: number) => `${Math.floor(minutos / 60)}:${String(m
  * Se guarda una fila por cada hora que venga, y cuentan igual que las del checador: con eso el día se vuelve a
  * evaluar (asistencia, retardo, falta y tiempo extra) con las reglas de jornada.ts.
  * - Las horas deben ir en orden: entrada < salida < inicio del extra < fin del extra.
- * - El tiempo extra empieza después de las 18:10 (sábado 14:10). En domingo no hay tiempo extra.
+ * - El tiempo extra empieza 10 min después de su hora de salida. En su día de descanso no hay tiempo extra.
  * - No puede ser un día futuro, ni antes de su ingreso, ni una hora que todavía no llega.
  * - Si ese día ya tiene una checada a mano del mismo tipo, hay que quitarla primero.
  */
@@ -67,16 +67,6 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const horario = horarioDelDia(fecha)
-  const inicioExtra = horas.find((h) => h.tipo === 'inicio_extra')
-  if (horas.some((h) => h.tipo === 'inicio_extra' || h.tipo === 'fin_extra')) {
-    if (!horario) return errorRespuesta('El domingo no hay tiempo extra: registra solo la entrada y la salida', 400)
-    const limite = horario.salida + MINUTOS_TOLERANCIA_EXTRA
-    if (inicioExtra && aMinutos(inicioExtra.hora) <= limite) {
-      return errorRespuesta(`El tiempo extra empieza después de las ${formatoHora(limite)}`, 400)
-    }
-  }
-
   const ahora = Date.now()
   const filas = horas.map((h) => ({ ...h, fechaHora: instanteLocal(fecha, h.hora) }))
   const futura = filas.find((f) => Date.parse(f.fechaHora) > ahora + MS_TOLERANCIA_FUTURO)
@@ -87,6 +77,17 @@ export async function POST(req: NextRequest) {
   if (error) return errorRespuesta(error.message, 500)
   if (!empleado) return errorRespuesta('No existe ese trabajador', 404)
   if (empleado.Ingreso && fecha < empleado.Ingreso) return errorRespuesta('La fecha es anterior a su ingreso', 400)
+
+  // El tiempo extra se cuenta desde su hora de salida de ese día (según su horario).
+  const horario = horarioDelDia(fecha, (await cargarHorarios(empleado.id)).get(empleado.id))
+  const inicioExtra = horas.find((h) => h.tipo === 'inicio_extra')
+  if (horas.some((h) => h.tipo === 'inicio_extra' || h.tipo === 'fin_extra')) {
+    if (!horario) return errorRespuesta('Es su día de descanso: no hay tiempo extra, registra solo la entrada y la salida', 400)
+    const limite = horario.salida + MINUTOS_TOLERANCIA_EXTRA
+    if (inicioExtra && aMinutos(inicioExtra.hora) <= limite) {
+      return errorRespuesta(`El tiempo extra empieza después de las ${formatoHora(limite)}`, 400)
+    }
+  }
 
   const yaRegistradas = await cargarChecadasManuales(fecha, fecha, empleado.id)
   const repetida = filas.find((f) => yaRegistradas.some((r) => r.Tipo === f.tipo))

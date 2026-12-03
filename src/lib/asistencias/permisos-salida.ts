@@ -1,17 +1,20 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { checadasComoRegistros, fechaLocal, fechaDelRegistro, hoy, incapacidadDelDia, vacacionesDelDia } from './calendario'
-import { evaluarDia, type ResultadoDia } from './jornada'
+import { evaluarDia, horarioDelDia, type HorarioDia, type ResultadoDia } from './jornada'
 import {
   cargarAsistencias,
   cargarChecadasManuales,
+  cargarHorarios,
   cargarIncapacidades,
   cargarMarcas,
   cargarPermisosSalida,
   cargarVacaciones,
 } from './registros'
 
-/** El trabajador (activo) y cómo va su día de hoy, con sus permisos de salida. */
-export async function diaDeHoyDe(uuid: string): Promise<{ empleado: { id: number }; dia: ResultadoDia; fecha: string } | null> {
+/** El trabajador (activo), su horario de hoy y cómo va su día, con sus permisos de salida. */
+export async function diaDeHoyDe(
+  uuid: string,
+): Promise<{ empleado: { id: number }; dia: ResultadoDia; fecha: string; horario: HorarioDia } | null> {
   const { data: empleado, error } = await createAdminClient()
     .from('Empleados')
     .select('id, PinChecador, Activo')
@@ -21,14 +24,16 @@ export async function diaDeHoyDe(uuid: string): Promise<{ empleado: { id: number
   if (!empleado || !empleado.Activo) return null
 
   const fecha = hoy()
-  const [asistencias, marcas, vacaciones, permisos, incapacidades, manuales] = await Promise.all([
+  const [asistencias, marcas, vacaciones, permisos, incapacidades, manuales, horarios] = await Promise.all([
     cargarAsistencias(fecha, fecha, empleado.id),
     cargarMarcas(fecha, fecha, [empleado.PinChecador]),
     cargarVacaciones(fecha, fecha, empleado.id),
     cargarPermisosSalida(fecha, fecha, empleado.id),
     cargarIncapacidades(fecha, fecha, empleado.id),
     cargarChecadasManuales(fecha, fecha, empleado.id),
+    cargarHorarios(empleado.id),
   ])
+  const horario = horarioDelDia(fecha, horarios.get(empleado.id))
   const dia = evaluarDia(
     fecha,
     fecha,
@@ -38,8 +43,9 @@ export async function diaDeHoyDe(uuid: string): Promise<{ empleado: { id: number
     vacacionesDelDia(vacaciones, fecha),
     permisos,
     incapacidadDelDia(incapacidades, fecha),
+    horario,
   )
-  return { empleado, dia, fecha }
+  return { empleado, dia, fecha, horario }
 }
 
 /** "15:40" en hora de México. */

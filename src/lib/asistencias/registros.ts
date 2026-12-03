@@ -10,6 +10,7 @@ import {
   type PeriodoVacaciones,
   type PermisoSalida,
 } from './calendario'
+import type { HorarioDia, VersionHorario } from './jornada'
 
 const TAMANO_PAGINA = 1000
 
@@ -167,4 +168,42 @@ export function cargarMarcas(desde: string, hasta: string, pines: number[]): Pro
       .order('id')
       .range(desdeFila, hastaFila),
   )
+}
+
+type FilaHorario = { id_empleados: number; VigenteDesde: string; DiaSemana: number; Entrada: string | null; Salida: string | null }
+
+/** "08:00:00" → 480 */
+const minutosDeHora = (hora: string) => Number(hora.slice(0, 2)) * 60 + Number(hora.slice(3, 5))
+
+/**
+ * Las versiones de horario de cada trabajador (ordenadas por fecha), por id de empleado.
+ * `idEmpleado` limita a uno. Si la tabla todavía no existe (falta su migración), todos usan el horario general.
+ */
+export async function cargarHorarios(idEmpleado?: number): Promise<Map<number, VersionHorario[]>> {
+  let filas: FilaHorario[]
+  try {
+    filas = await todasLasFilas<FilaHorario>((inicio, fin) => {
+      let consulta = createAdminClient()
+        .from('HorariosEmpleado')
+        .select('id_empleados, VigenteDesde, DiaSemana, Entrada, Salida')
+      if (idEmpleado !== undefined) consulta = consulta.eq('id_empleados', idEmpleado)
+      return consulta.order('id_empleados').order('VigenteDesde').order('DiaSemana').range(inicio, fin)
+    })
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('public.HorariosEmpleado')) return new Map()
+    throw err
+  }
+
+  const porEmpleado = new Map<number, VersionHorario[]>()
+  for (const f of filas) {
+    const versiones = porEmpleado.get(f.id_empleados) ?? []
+    let version = versiones.at(-1)
+    if (!version || version.vigenteDesde !== f.VigenteDesde) {
+      version = { vigenteDesde: f.VigenteDesde, dias: Array<HorarioDia>(7).fill(null) }
+      versiones.push(version)
+      porEmpleado.set(f.id_empleados, versiones)
+    }
+    version.dias[f.DiaSemana] = f.Entrada && f.Salida ? { entrada: minutosDeHora(f.Entrada), salida: minutosDeHora(f.Salida) } : null
+  }
+  return porEmpleado
 }
