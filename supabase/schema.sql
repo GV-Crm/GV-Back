@@ -133,6 +133,23 @@ comment on column public."Incapacidades"."Nota" is 'Leyenda de la incapacidad: m
 comment on column public."Incapacidades"."RegistradoPor" is 'Nombre (o correo) de la cuenta que la registró.';
 comment on column public."Incapacidades"."Fechas" is 'Días exactos de incapacidad (laborables, sin repetir, en orden). Pueden ser salteados.';
 
+-- ---------- Checadas a mano (cuando falla el checador) ----------
+create table public."ChecadasManuales" (
+  id bigint generated always as identity primary key,
+  id_empleados bigint not null references public."Empleados"(id) on delete cascade,
+  "FechaHora" timestamptz not null,
+  "Tipo" text not null check ("Tipo" in ('entrada', 'salida', 'inicio_extra', 'fin_extra')),
+  "Motivo" text not null,
+  "RegistradoPor" text,
+  "RegistradoEn" timestamptz not null default now()
+);
+create index "ChecadasManuales_empleado_fecha" on public."ChecadasManuales" (id_empleados, "FechaHora");
+
+comment on table public."ChecadasManuales" is 'Checadas registradas a mano desde GV One cuando el checador falló. Cuentan igual que las del checador.';
+comment on column public."ChecadasManuales"."Tipo" is 'entrada, salida, inicio_extra o fin_extra (inicio y fin del tiempo extra).';
+comment on column public."ChecadasManuales"."Motivo" is 'Por qué se registró a mano (p. ej. el checador no reconoció su huella).';
+comment on column public."ChecadasManuales"."RegistradoPor" is 'Nombre (o correo) de la cuenta que la registró.';
+
 -- ---------- Permisos para salir antes (ventana de 10 min para checar) ----------
 create table public."PermisosSalida" (
   id bigint generated always as identity primary key,
@@ -234,6 +251,7 @@ alter table public."Asistencias" enable row level security;
 alter table public."DatosPersonales" enable row level security;
 alter table public."Vacaciones" enable row level security;
 alter table public."Incapacidades" enable row level security;
+alter table public."ChecadasManuales" enable row level security;
 alter table public."PermisosSalida" enable row level security;
 alter table public."Roles" enable row level security;
 alter table public."PermisosRol" enable row level security;

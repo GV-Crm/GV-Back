@@ -27,6 +27,12 @@ export const CATALOGO = [
     descripcion: 'Dar permiso a un trabajador para salir antes de su hora (tiene 10 minutos para checar)',
   },
   {
+    accion: 'registrar',
+    recurso: 'Checada',
+    modulo: 'Asistencias',
+    descripcion: 'Registrar a mano la entrada, la salida y el tiempo extra cuando el checador falló',
+  },
+  {
     accion: 'gestionar',
     recurso: 'Vacaciones',
     modulo: 'Asistencias',

@@ -89,6 +89,40 @@ export type PermisoSalida = {
   AutorizadoPor: string | null
 }
 
+/** Qué marca una checada a mano. */
+export type TipoChecadaManual = 'entrada' | 'salida' | 'inicio_extra' | 'fin_extra'
+
+/**
+ * Checada registrada a mano desde GV One cuando el checador falló (tabla ChecadasManuales).
+ * Para las reglas del día cuenta igual que una marca del checador.
+ */
+export type ChecadaManual = {
+  id: number
+  id_empleados: number
+  FechaHora: string
+  Tipo: TipoChecadaManual
+  Motivo: string
+  RegistradoPor: string | null
+  RegistradoEn?: string
+}
+
+/**
+ * Las checadas a mano como registros de Asistencias, para que evaluarDia las tome en cuenta.
+ * La entrada va como HoraEntrada y las demás como HoraSalida (una salida sola, sin entrada, es "falta registrar entrada").
+ */
+export function checadasComoRegistros(checadas: ChecadaManual[]): Asistencia[] {
+  return checadas.map((c) => ({
+    id: -c.id,
+    id_empleados: c.id_empleados,
+    id_estado: null,
+    Fecha: null,
+    HoraEntrada: c.Tipo === 'entrada' ? c.FechaHora : null,
+    InicioComida: null,
+    FinComida: null,
+    HoraSalida: c.Tipo === 'entrada' ? null : c.FechaHora,
+  }))
+}
+
 /** Marca del checador (tabla MarcasChecador). El PIN es el PinChecador del trabajador. */
 export type MarcaChecador = { PIN: string; FechaHora: string }
 
@@ -104,6 +138,29 @@ const UN_DIA_MS = 86_400_000
 /** Fecha `YYYY-MM-DD` de un instante, vista en la zona horaria de la empresa. */
 export function fechaLocal(instante: Date | string): string {
   return formatoFecha.format(new Date(instante))
+}
+
+/**
+ * El instante (ISO, UTC) de una fecha `YYYY-MM-DD` y una hora `HH:MM` en hora de México.
+ * Se calcula el desfase real de esa fecha, así que funciona aunque algún día vuelva el horario de verano.
+ */
+export function instanteLocal(fecha: string, hora: string): string {
+  const comoUtc = Date.parse(`${fecha}T${hora}:00Z`)
+  const partes = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', {
+      timeZone: ZONA_HORARIA,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    })
+      .formatToParts(new Date(comoUtc))
+      .map((p) => [p.type, p.value]),
+  )
+  const vistoEnMexico = Date.parse(`${partes.year}-${partes.month}-${partes.day}T${partes.hour}:${partes.minute}:00Z`)
+  return new Date(comoUtc + (comoUtc - vistoEnMexico)).toISOString()
 }
 
 export function hoy(): string {

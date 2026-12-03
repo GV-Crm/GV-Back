@@ -1,8 +1,10 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import {
+  fechaLocal,
   filtroAsistenciasDelRango,
   ventanaUtc,
   type Asistencia,
+  type ChecadaManual,
   type MarcaChecador,
   type PeriodoIncapacidad,
   type PeriodoVacaciones,
@@ -109,6 +111,44 @@ export function agruparPermisosPorEmpleadoYDia(permisos: PermisoSalida[]): Map<s
   for (const p of permisos) {
     const clave = `${p.id_empleados}|${p.Fecha}`
     grupos.set(clave, [...(grupos.get(clave) ?? []), p])
+  }
+  return grupos
+}
+
+/** Checadas a mano del rango (por día de México). `idEmpleado` limita a un trabajador. */
+export async function cargarChecadasManuales(desde: string, hasta: string, idEmpleado?: number): Promise<ChecadaManual[]> {
+  const { inicio, fin } = ventanaUtc(desde, hasta)
+  try {
+    const filas = await todasLasFilas<ChecadaManual>((desdeFila, hastaFila) => {
+      let consulta = createAdminClient()
+        .from('ChecadasManuales')
+        .select('id, id_empleados, FechaHora, Tipo, Motivo, RegistradoPor, RegistradoEn')
+        .gte('FechaHora', inicio)
+        .lt('FechaHora', fin)
+      if (idEmpleado !== undefined) consulta = consulta.eq('id_empleados', idEmpleado)
+      return consulta.order('FechaHora').range(desdeFila, hastaFila)
+    })
+    // La ventana UTC es holgada: se dejan solo las del rango en hora de México.
+    return filas.filter((c) => {
+      const fecha = fechaLocal(c.FechaHora)
+      return fecha >= desde && fecha <= hasta
+    })
+  } catch (error) {
+    // Si todavía no se corre la migración 2026-12-03_checadas_manuales.sql, el calendario funciona igual, sin ellas.
+    if (error instanceof Error && error.message.includes("'public.ChecadasManuales'")) {
+      console.warn('Falta la tabla ChecadasManuales: corre supabase/migraciones/2026-12-03_checadas_manuales.sql')
+      return []
+    }
+    throw error
+  }
+}
+
+/** Checadas a mano agrupadas por "idEmpleado|fecha de México". */
+export function agruparChecadasPorEmpleadoYDia(checadas: ChecadaManual[]): Map<string, ChecadaManual[]> {
+  const grupos = new Map<string, ChecadaManual[]>()
+  for (const c of checadas) {
+    const clave = `${c.id_empleados}|${fechaLocal(c.FechaHora)}`
+    grupos.set(clave, [...(grupos.get(clave) ?? []), c])
   }
   return grupos
 }
