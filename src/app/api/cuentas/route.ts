@@ -2,7 +2,12 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { autorizar, sinPermiso } from '@/lib/supabase/auth'
 import { ROL_ADMIN } from '@/lib/permisos/catalogo'
-import { mismoCorreo, motivoParaNoAsignarRol, motivoParaNoCambiarContrasena } from '@/lib/permisos/limites'
+import {
+  mismoCorreo,
+  motivoParaNoAsignarRol,
+  motivoParaNoCambiarContrasena,
+  motivoParaNoCambiarNombre,
+} from '@/lib/permisos/limites'
 import { listarRoles } from '@/lib/permisos/roles'
 import { buscarUsuarioAuth, crearUsuarioAuth, motivoContrasenaInvalida } from '@/lib/permisos/usuarios-auth'
 
@@ -15,7 +20,7 @@ function errorRespuesta(mensaje: string, status: number) {
 /**
  * Cuentas con acceso al sistema: filas de la tabla Roles que tienen correo.
  * Entra quien gestiona permisos o quien puede cambiar contraseñas. `bloqueado` dice por qué no se le puede
- * cambiar el rol; `contrasenaBloqueada`, por qué no se le puede cambiar la contraseña (null = sí se puede).
+ * cambiar el rol; `nombreBloqueado`, por qué no se le puede cambiar el nombre; `contrasenaBloqueada`, por qué no se le puede cambiar la contraseña (null = sí se puede).
  * También devuelve los roles que este usuario puede asignar.
  */
 export async function GET(req: NextRequest) {
@@ -39,6 +44,9 @@ export async function GET(req: NextRequest) {
       bloqueado: gestionaPermisos
         ? motivoParaNoAsignarRol(acceso.perfil, cuenta, cuenta.Rol)
         : 'Solo quien administra permisos cambia roles',
+      nombreBloqueado: gestionaPermisos
+        ? motivoParaNoCambiarNombre(acceso.perfil, cuenta)
+        : 'Solo quien administra permisos cambia nombres',
       contrasenaBloqueada: cambiaContrasenas
         ? motivoParaNoCambiarContrasena(acceso.perfil, cuenta)
         : 'Tu rol no puede cambiar contraseñas',
@@ -110,6 +118,7 @@ export async function POST(req: NextRequest) {
     {
       ...data,
       bloqueado: null,
+      nombreBloqueado: null,
       contrasenaBloqueada: acceso.ability.can('cambiar', 'Contrasena')
         ? motivoParaNoCambiarContrasena(acceso.perfil, data)
         : 'Tu rol no puede cambiar contraseñas',

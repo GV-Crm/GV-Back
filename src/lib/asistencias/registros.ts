@@ -1,6 +1,6 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import {
-  fechaLocal,
+  fechaDeJornada,
   filtroAsistenciasDelRango,
   ventanaUtc,
   type Asistencia,
@@ -129,9 +129,9 @@ export async function cargarChecadasManuales(desde: string, hasta: string, idEmp
       if (idEmpleado !== undefined) consulta = consulta.eq('id_empleados', idEmpleado)
       return consulta.order('FechaHora').range(desdeFila, hastaFila)
     })
-    // La ventana UTC es holgada: se dejan solo las del rango en hora de México.
+    // La ventana UTC es holgada: se dejan solo las del rango (por día de trabajo: las de madrugada van al día anterior).
     return filas.filter((c) => {
-      const fecha = fechaLocal(c.FechaHora)
+      const fecha = fechaDeJornada(c.FechaHora)
       return fecha >= desde && fecha <= hasta
     })
   } catch (error) {
@@ -144,11 +144,11 @@ export async function cargarChecadasManuales(desde: string, hasta: string, idEmp
   }
 }
 
-/** Checadas a mano agrupadas por "idEmpleado|fecha de México". */
+/** Checadas a mano agrupadas por "idEmpleado|día de trabajo" (las de madrugada van al día anterior). */
 export function agruparChecadasPorEmpleadoYDia(checadas: ChecadaManual[]): Map<string, ChecadaManual[]> {
   const grupos = new Map<string, ChecadaManual[]>()
   for (const c of checadas) {
-    const clave = `${c.id_empleados}|${fechaLocal(c.FechaHora)}`
+    const clave = `${c.id_empleados}|${fechaDeJornada(c.FechaHora)}`
     grupos.set(clave, [...(grupos.get(clave) ?? []), c])
   }
   return grupos

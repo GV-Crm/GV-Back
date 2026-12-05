@@ -16,13 +16,20 @@ export type Perfil = {
   reglas: Regla[]
 }
 
-/** Valida el access token de Supabase que el frontend manda en `Authorization: Bearer <token>`. */
+/**
+ * Valida el access token de Supabase que el frontend manda en `Authorization: Bearer <token>`.
+ * Devuelve null si el token no viene o Supabase lo rechaza (sesión inválida), y 'sin_verificar' si no se pudo
+ * preguntar a Supabase (red, caída): eso no significa que la sesión sea mala y no debe sacar al usuario.
+ */
 async function usuarioDeLaPeticion(req: NextRequest) {
   const token = req.headers.get('authorization')?.match(/^Bearer (.+)$/)?.[1]
   if (!token) return null
 
   const { data, error } = await createAdminClient().auth.getUser(token)
-  return error ? null : data.user
+  if (!error) return data.user
+  const rechazado = typeof error.status === 'number' && error.status >= 400 && error.status < 500
+  if (!rechazado) console.error('No se pudo verificar la sesión con Supabase:', error.status, error.message)
+  return rechazado ? null : 'sin_verificar'
 }
 
 // En la tabla los correos se capturan a mano y pueden traer espacios o saltos de línea.
@@ -62,12 +69,16 @@ type Acceso =
  * Revisa quién hace la petición y si tiene permiso. Uso en una ruta:
  *
  *   const acceso = await autorizar(req, 'justificar', 'Falta')
- *   if (acceso.respuesta) return acceso.respuesta   // 401 o 403
+ *   if (acceso.respuesta) return acceso.respuesta   // 401, 403 o 503 (no se pudo verificar la sesión)
  *
  * Sin `accion` y `recurso` solo exige sesión válida y un rol asignado.
  */
 export async function autorizar(req: NextRequest, accion?: Accion, recurso?: Recurso): Promise<Acceso> {
   const usuario = await usuarioDeLaPeticion(req)
+  if (usuario === 'sin_verificar') {
+    const mensaje = 'No se pudo verificar tu sesión (falla de conexión con el servidor). Intenta de nuevo.'
+    return { respuesta: NextResponse.json({ error: mensaje }, { status: 503 }) }
+  }
   if (!usuario?.email) {
     return { respuesta: NextResponse.json({ error: 'No autorizado' }, { status: 401 }) }
   }

@@ -140,6 +140,17 @@ export function fechaLocal(instante: Date | string): string {
   return formatoFecha.format(new Date(instante))
 }
 
+/** Antes de esta hora (hora de México), una checada es del día anterior: cierra un tiempo extra que pasó de medianoche. */
+export const HORA_FIN_MADRUGADA = 5
+
+const formatoHoraDelDia = new Intl.DateTimeFormat('en-GB', { timeZone: ZONA_HORARIA, hour: '2-digit', hourCycle: 'h23' })
+
+/** Día de trabajo al que pertenece una checada: su fecha en México, o el día anterior si es de madrugada (antes de las 5:00). */
+export function fechaDeJornada(instante: Date | string): string {
+  const fecha = fechaLocal(instante)
+  return Number(formatoHoraDelDia.format(new Date(instante))) < HORA_FIN_MADRUGADA ? diaAnterior(fecha) : fecha
+}
+
 /**
  * El instante (ISO, UTC) de una fecha `YYYY-MM-DD` y una hora `HH:MM` en hora de México.
  * Se calcula el desfase real de esa fecha, así que funciona aunque algún día vuelva el horario de verano.
@@ -228,11 +239,11 @@ export function agruparPorEmpleadoYDia(asistencias: Asistencia[]): Map<string, A
   return grupos
 }
 
-/** Marcas del checador agrupadas por "PIN|fecha local". */
+/** Marcas del checador agrupadas por "PIN|día de trabajo" (las de madrugada van al día anterior, ver fechaDeJornada). */
 export function agruparMarcasPorPinYDia(marcas: MarcaChecador[]): Map<string, string[]> {
   const grupos = new Map<string, string[]>()
   for (const marca of marcas) {
-    const clave = `${Number(marca.PIN)}|${fechaLocal(marca.FechaHora)}`
+    const clave = `${Number(marca.PIN)}|${fechaDeJornada(marca.FechaHora)}`
     const lista = grupos.get(clave) ?? []
     lista.push(marca.FechaHora)
     grupos.set(clave, lista)

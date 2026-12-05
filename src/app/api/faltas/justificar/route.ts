@@ -6,7 +6,7 @@ import {
   esFaltaRegistrada,
   esFechaValida,
   fechaDelRegistro,
-  fechaLocal,
+  fechaDeJornada,
   hoy,
   ID_ESTADO_FALTA,
   ID_ESTADO_FALTA_JUSTIFICADA,
@@ -71,7 +71,7 @@ export async function POST(req: NextRequest) {
     cargarHorarios(empleado.id),
   ])
   const delDia = asistencias.filter((a) => fechaDelRegistro(a) === fecha)
-  const marcasDelDia = marcas.filter((m) => fechaLocal(m.FechaHora) === fecha).map((m) => m.FechaHora)
+  const marcasDelDia = marcas.filter((m) => fechaDeJornada(m.FechaHora) === fecha).map((m) => m.FechaHora)
 
   // Se puede justificar un día sin registros o uno en el que llegó más de 30 min tarde (los dos cuentan como falta).
   const { estado } = evaluarDia(

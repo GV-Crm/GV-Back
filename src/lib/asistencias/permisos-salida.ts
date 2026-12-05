@@ -1,5 +1,5 @@
 import { createAdminClient } from '@/lib/supabase/admin'
-import { checadasComoRegistros, fechaLocal, fechaDelRegistro, hoy, incapacidadDelDia, vacacionesDelDia } from './calendario'
+import { checadasComoRegistros, fechaDeJornada, fechaDelRegistro, hoy, incapacidadDelDia, vacacionesDelDia } from './calendario'
 import { evaluarDia, horarioDelDia, type HorarioDia, type ResultadoDia } from './jornada'
 import {
   cargarAsistencias,
@@ -38,7 +38,7 @@ export async function diaDeHoyDe(
     fecha,
     fecha,
     [...asistencias.filter((a) => fechaDelRegistro(a) === fecha), ...checadasComoRegistros(manuales)],
-    marcas.filter((m) => fechaLocal(m.FechaHora) === fecha).map((m) => m.FechaHora),
+    marcas.filter((m) => fechaDeJornada(m.FechaHora) === fecha).map((m) => m.FechaHora),
     new Date(),
     vacacionesDelDia(vacaciones, fecha),
     permisos,

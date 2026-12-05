@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { agruparPorEmpleadoYDia, diaAnterior, fechaLocal, hoy } from '@/lib/asistencias/calendario'
+import { agruparPorEmpleadoYDia, diaAnterior, fechaDeJornada, hoy } from '@/lib/asistencias/calendario'
 import { planificarFaltas } from '@/lib/asistencias/jornada'
 import {
   cargarAsistencias,
@@ -62,10 +62,10 @@ export async function GET(req: NextRequest) {
   const diasConRegistro = new Set(agruparPorEmpleadoYDia(asistencias).keys())
   for (const marca of marcas) {
     const id = idPorPin.get(Number(marca.PIN))
-    if (id !== undefined) diasConRegistro.add(`${id}|${fechaLocal(marca.FechaHora)}`)
+    if (id !== undefined) diasConRegistro.add(`${id}|${fechaDeJornada(marca.FechaHora)}`)
   }
   // Un día con una checada a mano (el checador falló) tampoco es falta sin registros.
-  for (const c of manuales) diasConRegistro.add(`${c.id_empleados}|${fechaLocal(c.FechaHora)}`)
+  for (const c of manuales) diasConRegistro.add(`${c.id_empleados}|${fechaDeJornada(c.FechaHora)}`)
   // Los días de vacaciones y de incapacidad tampoco son falta.
   for (const periodo of [...vacaciones, ...incapacidades]) {
     for (const fecha of periodo.Fechas) diasConRegistro.add(`${periodo.id_empleados}|${fecha}`)

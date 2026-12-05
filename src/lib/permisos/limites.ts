@@ -29,6 +29,12 @@ export function motivoParaNoAsignarRol(
   return null
 }
 
+/** ¿Puede este usuario cambiar el nombre de `cuenta`? (además necesita "gestionar Permiso") */
+export function motivoParaNoCambiarNombre(perfil: Perfil, cuenta: { Rol: string }): string | null {
+  if (cuenta.Rol === ROL_ADMIN && perfil.rol !== ROL_ADMIN) return 'Solo el Admin puede cambiar el nombre de una cuenta Admin'
+  return null
+}
+
 /** ¿Puede este usuario cambiar la contraseña de `cuenta`? (además necesita el permiso "cambiar Contrasena") */
 export function motivoParaNoCambiarContrasena(perfil: Perfil, cuenta: { Rol: string }): string | null {
   // Si no, alguien con este permiso podría entrar como Admin.

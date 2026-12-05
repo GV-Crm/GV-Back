@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { autorizar } from '@/lib/supabase/auth'
-import { esFechaValida, hoy, instanteLocal, type TipoChecadaManual } from '@/lib/asistencias/calendario'
-import { horarioDelDia, MINUTOS_TOLERANCIA_EXTRA } from '@/lib/asistencias/jornada'
+import { esFechaValida, HORA_FIN_MADRUGADA, hoy, instanteLocal, type TipoChecadaManual } from '@/lib/asistencias/calendario'
+import { horarioDelDia } from '@/lib/asistencias/jornada'
 import { cargarChecadasManuales, cargarHorarios } from '@/lib/asistencias/registros'
 
 const MAX_MOTIVO = 200
@@ -22,6 +22,10 @@ function errorRespuesta(mensaje: string, status: number) {
 }
 
 const aMinutos = (hora: string) => Number(hora.slice(0, 2)) * 60 + Number(hora.slice(3, 5))
+/** El fin del extra de madrugada (antes de las 5:00) es del día siguiente: para ordenarlo va después de las 23:59. */
+const deMadrugada = (h: { tipo: TipoChecadaManual; hora: string }) => h.tipo === 'fin_extra' && aMinutos(h.hora) < HORA_FIN_MADRUGADA * 60
+const minutosDeOrden = (h: { tipo: TipoChecadaManual; hora: string }) => aMinutos(h.hora) + (deMadrugada(h) ? 24 * 60 : 0)
+const diaSiguiente = (fecha: string) => new Date(Date.parse(fecha) + 86_400_000).toISOString().slice(0, 10)
 const formatoHora = (minutos: number) => `${Math.floor(minutos / 60)}:${String(minutos % 60).padStart(2, '0')}`
 
 /**
@@ -30,7 +34,8 @@ const formatoHora = (minutos: number) => `${Math.floor(minutos / 60)}:${String(m
  * Se guarda una fila por cada hora que venga, y cuentan igual que las del checador: con eso el día se vuelve a
  * evaluar (asistencia, retardo, falta y tiempo extra) con las reglas de jornada.ts.
  * - Las horas deben ir en orden: entrada < salida < inicio del extra < fin del extra.
- * - El tiempo extra empieza 10 min después de su hora de salida. En su día de descanso no hay tiempo extra.
+ * - El inicio del tiempo extra es a partir de su hora de salida (desde ahí se cuenta). En su día de descanso no hay.
+ * - El fin del tiempo extra puede ser de madrugada (antes de las 5:00): se guarda en el día siguiente y cuenta para este.
  * - No puede ser un día futuro, ni antes de su ingreso, ni una hora que todavía no llega.
  * - Si ese día ya tiene una checada a mano del mismo tipo, hay que quitarla primero.
  */
@@ -62,13 +67,13 @@ export async function POST(req: NextRequest) {
   if (horas.length === 0) return errorRespuesta('Escribe al menos una hora', 400)
 
   for (let i = 1; i < horas.length; i++) {
-    if (aMinutos(horas[i].hora) <= aMinutos(horas[i - 1].hora)) {
+    if (minutosDeOrden(horas[i]) <= minutosDeOrden(horas[i - 1])) {
       return errorRespuesta(`La hora de ${horas[i].nombre} debe ser después de la de ${horas[i - 1].nombre}`, 400)
     }
   }
 
   const ahora = Date.now()
-  const filas = horas.map((h) => ({ ...h, fechaHora: instanteLocal(fecha, h.hora) }))
+  const filas = horas.map((h) => ({ ...h, fechaHora: instanteLocal(deMadrugada(h) ? diaSiguiente(fecha) : fecha, h.hora) }))
   const futura = filas.find((f) => Date.parse(f.fechaHora) > ahora + MS_TOLERANCIA_FUTURO)
   if (futura) return errorRespuesta(`La hora de ${futura.nombre} todavía no llega`, 400)
 
@@ -78,14 +83,13 @@ export async function POST(req: NextRequest) {
   if (!empleado) return errorRespuesta('No existe ese trabajador', 404)
   if (empleado.Ingreso && fecha < empleado.Ingreso) return errorRespuesta('La fecha es anterior a su ingreso', 400)
 
-  // El tiempo extra se cuenta desde su hora de salida de ese día (según su horario).
+  // El tiempo extra se cuenta desde su hora de salida de ese día (según su horario); su inicio no puede ser antes.
   const horario = horarioDelDia(fecha, (await cargarHorarios(empleado.id)).get(empleado.id))
   const inicioExtra = horas.find((h) => h.tipo === 'inicio_extra')
   if (horas.some((h) => h.tipo === 'inicio_extra' || h.tipo === 'fin_extra')) {
     if (!horario) return errorRespuesta('Es su día de descanso: no hay tiempo extra, registra solo la entrada y la salida', 400)
-    const limite = horario.salida + MINUTOS_TOLERANCIA_EXTRA
-    if (inicioExtra && aMinutos(inicioExtra.hora) <= limite) {
-      return errorRespuesta(`El tiempo extra empieza después de las ${formatoHora(limite)}`, 400)
+    if (inicioExtra && aMinutos(inicioExtra.hora) < horario.salida) {
+      return errorRespuesta(`El tiempo extra empieza a partir de su hora de salida, las ${formatoHora(horario.salida)}`, 400)
     }
   }
 
