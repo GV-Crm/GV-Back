@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { autorizar } from '@/lib/supabase/auth'
+import { registrarHistorial, usuarioDe } from '@/lib/documentos'
 import { hoy } from '@/lib/asistencias/calendario'
 import { fechaCorta as corta, fechasOcupadas, leerFechasSolicitud } from '@/lib/asistencias/solicitud-fechas'
 import { cargarHorarios } from '@/lib/asistencias/registros'
@@ -35,9 +36,9 @@ export async function POST(req: NextRequest) {
   if (error) return errorRespuesta(error.message, 500)
   if (!empleado) return errorRespuesta('No existe ese trabajador', 404)
 
-  // Los días laborables son los de su horario (sus días de descanso no cuentan).
+  // Solo cuentan los días laborables de su horario: ni sus días de descanso ni los festivos oficiales (arts. 74 y 76 LFT).
   const horarios = (await cargarHorarios(empleado.id)).get(empleado.id) ?? []
-  const leidas = leerFechasSolicitud(body, MAX_DIAS, horarios)
+  const leidas = leerFechasSolicitud(body, MAX_DIAS, horarios, { sinFestivos: true })
   if ('error' in leidas) return errorRespuesta(leidas.error, 400)
   const { fechas } = leidas
   const desde = fechas[0]
@@ -87,9 +88,17 @@ export async function POST(req: NextRequest) {
       Nota: nota || null,
       RegistradoPor: acceso.perfil.nombre ?? acceso.perfil.correo,
     })
-    .select('id, Desde, Hasta, Fechas, Dias, Nota, RegistradoPor, RegistradoEn')
+    .select('id, Desde, Hasta, Fechas, Dias, Nota, Documento, RegistradoPor, RegistradoEn')
     .single()
   if (errorAlta) return errorRespuesta(errorAlta.message, 500)
 
+  await registrarHistorial({
+    tipo: 'vacaciones',
+    idEmpleado: empleado.id,
+    referencia: data.id,
+    accion: 'alta',
+    despues: { desde: data.Desde, hasta: data.Hasta, dias: data.Dias, texto: data.Nota },
+    usuario: usuarioDe(acceso),
+  })
   return NextResponse.json(data, { status: 201 })
 }

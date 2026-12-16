@@ -36,12 +36,12 @@ export type Asistencia = {
   id_estado: number | null
   Fecha: string | null
   HoraEntrada: string | null
-  InicioComida: string | null
-  FinComida: string | null
   HoraSalida: string | null
   /** Solo en faltas justificadas: el motivo y quién lo escribió. */
   Justificacion?: string | null
   JustificadoPor?: string | null
+  /** Archivo que justifica la falta (ruta en el bucket documentos), si tiene. */
+  Documento?: string | null
 }
 
 /**
@@ -56,6 +56,8 @@ export type PeriodoVacaciones = {
   Fechas: string[]
   Dias: number
   Nota: string | null
+  /** Ruta del archivo de respaldo (oficio o comprobante) en el bucket documentos, si tiene. */
+  Documento?: string | null
 }
 
 /**
@@ -117,8 +119,6 @@ export function checadasComoRegistros(checadas: ChecadaManual[]): Asistencia[] {
     id_estado: null,
     Fecha: null,
     HoraEntrada: c.Tipo === 'entrada' ? c.FechaHora : null,
-    InicioComida: null,
-    FinComida: null,
     HoraSalida: c.Tipo === 'entrada' ? null : c.FechaHora,
   }))
 }
@@ -140,12 +140,15 @@ export function fechaLocal(instante: Date | string): string {
   return formatoFecha.format(new Date(instante))
 }
 
-/** Antes de esta hora (hora de México), una checada es del día anterior: cierra un tiempo extra que pasó de medianoche. */
-export const HORA_FIN_MADRUGADA = 5
+/**
+ * Antes de esta hora (hora de México), una checada sería del día anterior. Es 0: el tiempo extra se registra hasta que
+ * termina el día (23:59), así que cada checada es del día en que se hizo.
+ */
+export const HORA_FIN_MADRUGADA = 0
 
 const formatoHoraDelDia = new Intl.DateTimeFormat('en-GB', { timeZone: ZONA_HORARIA, hour: '2-digit', hourCycle: 'h23' })
 
-/** Día de trabajo al que pertenece una checada: su fecha en México, o el día anterior si es de madrugada (antes de las 5:00). */
+/** Día de trabajo al que pertenece una checada: su fecha en México (ver HORA_FIN_MADRUGADA). */
 export function fechaDeJornada(instante: Date | string): string {
   const fecha = fechaLocal(instante)
   return Number(formatoHoraDelDia.format(new Date(instante))) < HORA_FIN_MADRUGADA ? diaAnterior(fecha) : fecha

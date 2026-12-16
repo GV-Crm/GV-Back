@@ -1,11 +1,14 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { autorizar } from '@/lib/supabase/auth'
+import { registrarAcceso } from '@/lib/empleados/bitacora'
+import { LlaveFaltanteError } from '@/lib/cifrado'
 import {
-  COLUMNAS_DATOS_PERSONALES,
+  camposCambiados,
   DATOS_VACIOS,
   DuplicadoError,
   guardarDatosPersonales,
+  leerDatosGuardados,
   leerDatosPersonales,
   motivoDeDuplicado,
 } from '@/lib/empleados/datos-personales'
@@ -22,7 +25,7 @@ async function idDelEmpleado(uuid: string): Promise<number | null> {
   return data?.id ?? null
 }
 
-/** Datos personales de un trabajador. Si todavía no se capturan, regresa todo vacío. */
+/** Datos personales de un trabajador (descifrados). Si todavía no se capturan, regresa todo vacío. Queda en la bitácora. */
 export async function GET(req: NextRequest, { params }: Contexto) {
   const acceso = await autorizar(req, 'gestionar', 'DatosPersonales')
   if (acceso.respuesta) return acceso.respuesta
@@ -30,14 +33,14 @@ export async function GET(req: NextRequest, { params }: Contexto) {
   const id = await idDelEmpleado((await params).uuid)
   if (id === null) return errorRespuesta('No existe ese trabajador', 404)
 
-  const { data, error } = await createAdminClient()
-    .from('DatosPersonales')
-    .select(COLUMNAS_DATOS_PERSONALES)
-    .eq('id_empleados', id)
-    .maybeSingle()
-  if (error) return errorRespuesta(error.message, 500)
-
-  return NextResponse.json(data ?? { ...DATOS_VACIOS, ActualizadoEn: null, ActualizadoPor: null })
+  try {
+    const datos = await leerDatosGuardados(id)
+    await registrarAcceso(req, acceso.perfil, id, 'consulta')
+    return NextResponse.json(datos ?? { ...DATOS_VACIOS, ActualizadoEn: null, ActualizadoPor: null })
+  } catch (err) {
+    if (err instanceof LlaveFaltanteError) return errorRespuesta(err.message, 500)
+    throw err
+  }
 }
 
 /** Guarda los datos personales completos (lo que no venga se borra). */
@@ -55,9 +58,14 @@ export async function PUT(req: NextRequest, { params }: Contexto) {
   if (duplicado) return errorRespuesta(duplicado, 409)
 
   try {
-    return NextResponse.json(await guardarDatosPersonales(id, leido.datos, acceso.perfil.correo))
+    const antes = await leerDatosGuardados(id)
+    const guardado = await guardarDatosPersonales(id, leido.datos, acceso.perfil.correo)
+    const campos = camposCambiados(antes, leido.datos)
+    if (campos.length > 0) await registrarAcceso(req, acceso.perfil, id, antes ? 'cambio' : 'alta', { campos })
+    return NextResponse.json(guardado)
   } catch (err) {
     if (err instanceof DuplicadoError) return errorRespuesta(err.message, 409)
+    if (err instanceof LlaveFaltanteError) return errorRespuesta(err.message, 500)
     throw err
   }
 }

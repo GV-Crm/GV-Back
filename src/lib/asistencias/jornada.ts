@@ -24,8 +24,8 @@ export const MINUTOS_PERMISO_SALIDA = 10
  *   Lunes a viernes: 8:00 a 18:00.   Sábado: 8:00 a 14:00.   Domingo: descanso.
  *
  * Todo se cuenta desde SU hora de entrada y de salida (con el general: 8:00 y 18:00):
- *   - Entrada:   puede checar desde 1 h antes de su hora de entrada. Si checa antes, la entrada cuenta, pero
- *                para las horas trabajadas se toma como si hubiera llegado 1 h antes de su hora.
+ *   - Entrada:   se registra desde 1 h antes de su hora de entrada. Las checadas de antes no cuentan (quedan en
+ *                `ignoradas`): la entrada es la primera a partir de 1 h antes.
  *   - Retardo:   la entrada es más de 15 min después de su hora de entrada.
  *   - Falta:     la entrada es más de 30 min después de su hora de entrada (aunque haya trabajado), o un día
  *                laboral sin registros.
@@ -34,17 +34,18 @@ export const MINUTOS_PERMISO_SALIDA = 10
  *       · Salida: la ÚLTIMA de su jornada normal. Si no checó a partir de su hora de salida, su última checada.
  *         Si checó a partir de su hora, la primera de esas (o una hasta 10 min antes, si después abrió y cerró el extra).
  *       · Las de en medio no cuentan (quedan en `ignoradas`).
- *   - Horas extra: después de su salida, una checada (a partir de su hora de salida) lo abre y la ÚLTIMA del día lo
- *     cierra. Se cuenta DESDE SU HORA DE SALIDA hasta esa última, en minutos exactos. Abierto sin cerrar = 0 min.
+ *   - Horas extra: después de su salida, una checada (a partir de su hora de salida, sin tolerancia) lo abre y la
+ *     ÚLTIMA del día lo cierra. Se cuenta DESDE SU HORA DE SALIDA hasta esa última, en minutos exactos. Se puede
+ *     registrar hasta que termina el día (23:59). Abierto sin cerrar = 0 min.
  *     Si ese día cuenta como falta o salió con permiso, no genera horas extra.
- *   - Madrugada: una checada antes de las 5:00 es del día anterior (cierra su tiempo extra que pasó de medianoche).
+ *     En la semana solo cuentan las horas completas de cada día (eso lo suma el frontend; aquí van los minutos).
  *   - Vacaciones: un día laboral dentro de un periodo de vacaciones y sin checadas no es falta.
  *   - Incapacidad: igual, un día laboral dentro de una incapacidad y sin checadas no es falta.
  *   - Permiso de salida: al autorizarlo se abren 10 min; la checada que haga en ese tiempo es su salida
  *     y el día queda como "permiso" (salió antes con permiso).
  *
- * Las checadas del día salen de dos lados: los registros de Asistencias (entrada, comida y salida) y las
- * marcas del checador. Se ordenan por hora: la primera es la entrada y la última, la salida.
+ * Las checadas del día salen de dos lados: los registros de Asistencias (entrada y salida) y las
+ * marcas del checador. No se registra comida: las checadas de en medio no cuentan. Se ordenan por hora: la primera es la entrada y la última, la salida.
  */
 
 /** Entrada y salida de un día, en minutos desde la medianoche. null = día de descanso. */
@@ -68,7 +69,7 @@ export const HORARIO_GENERAL: HorarioSemanal = [
 
 export const MINUTOS_TOLERANCIA_RETARDO = 15
 export const MINUTOS_PARA_FALTA = 30
-/** Desde cuánto antes de su hora de entrada se le cuenta el tiempo trabajado. */
+/** Desde cuánto antes de su hora de entrada se puede registrar la entrada (y se le cuenta el tiempo trabajado). */
 export const MINUTOS_ENTRADA_ANTICIPADA = 60
 
 /**
@@ -121,7 +122,7 @@ export function minutosDelDia(instante: Date | string): number {
   return Number(partes.hour) * 60 + Number(partes.minute) + Number(partes.second) / 60
 }
 
-type Checada = { hora: string; ms: number; tipo: 'entrada' | 'comida' | 'salida' | 'checador' }
+type Checada = { hora: string; ms: number; tipo: 'entrada' | 'salida' | 'checador' }
 
 /** Todas las checadas del día en orden, sin las repetidas (las que caen a menos de 30 s de la anterior). */
 function checadasDelDia(registros: Asistencia[], marcas: string[]): Checada[] {
@@ -131,8 +132,6 @@ function checadasDelDia(registros: Asistencia[], marcas: string[]): Checada[] {
   }
   for (const r of registros) {
     agregar(r.HoraEntrada, 'entrada')
-    agregar(r.InicioComida, 'comida')
-    agregar(r.FinComida, 'comida')
     agregar(r.HoraSalida, 'salida')
   }
   for (const marca of marcas) agregar(marca, 'checador')
@@ -201,14 +200,18 @@ export function evaluarDia(
   incapacidad: PeriodoIncapacidad | null = null,
   horario: HorarioDia = horarioDelDia(fecha),
 ): ResultadoDia {
-  const checadas = checadasDelDia(registros.filter((r) => !esFaltaRegistrada(r)), marcas)
+  const todas = checadasDelDia(registros.filter((r) => !esFaltaRegistrada(r)), marcas)
+  // La entrada se registra desde 1 h antes de su hora: lo que checó antes no cuenta.
+  const desdeMs = horario ? Date.parse(instanteLocal(fecha, textoHora(Math.max(horario.entrada - MINUTOS_ENTRADA_ANTICIPADA, 0)))) : -Infinity
+  const tempranas = todas.filter((c) => c.ms < desdeMs)
+  const checadas = todas.filter((c) => !tempranas.includes(c))
   const justificada = registros.some((r) => r.id_estado === ID_ESTADO_FALTA_JUSTIFICADA)
   const resultado: ResultadoDia = {
     estado: 'descanso',
     entrada: null,
     salida: null,
-    checadas: checadas.map((c) => c.hora),
-    ignoradas: [],
+    checadas: todas.map((c) => c.hora),
+    ignoradas: tempranas.map((c) => c.hora),
     minutosTarde: 0,
     retardo: false,
     extra: null,
@@ -262,11 +265,10 @@ export function evaluarDia(
 
   // El reconocimiento facial a veces marca de más (al pasar frente al checador). Por eso no se cuenta por posición:
   // la entrada es la primera checada; la salida, la última de su jornada normal; y el extra, lo que sigue después.
-  // Las de comida (registros capturados) no son ni salida ni extra. Las que caen a menos de 10 min de la entrada
-  // son la misma entrada.
+  // Las que caen a menos de 10 min de la entrada son la misma entrada.
   const resto = checadas
     .map((c, i) => ({ c, i }))
-    .filter(({ c, i }) => i > 0 && c.tipo !== 'comida' && c.ms - entrada.ms >= MINUTOS_REPETIDA_ENTRADA * 60_000)
+    .filter(({ c, i }) => i > 0 && c.ms - entrada.ms >= MINUTOS_REPETIDA_ENTRADA * 60_000)
   let indiceSalida: number | null = null
   const cuentan = new Set([0])
 
@@ -303,7 +305,7 @@ export function evaluarDia(
   }
   if (indiceSalida !== null) cuentan.add(indiceSalida)
   resultado.salida = indiceSalida !== null ? checadas[indiceSalida].hora : null
-  resultado.ignoradas = checadas.filter((c, i) => !cuentan.has(i) && c.tipo !== 'comida').map((c) => c.hora)
+  resultado.ignoradas = [...tempranas.map((c) => c.hora), ...checadas.filter((c, i) => !cuentan.has(i)).map((c) => c.hora)]
 
   if (horario) {
     const tarde = minutosDelDia(entrada.hora) - horario.entrada

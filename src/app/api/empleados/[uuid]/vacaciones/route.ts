@@ -61,7 +61,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ uuid
   // Saldo: lo ganado por todos sus años cumplidos menos lo que ya pidió (incluye periodos futuros).
   const { data: periodos, error: errorPeriodos } = await supabase
     .from('Vacaciones')
-    .select('id, Desde, Hasta, Fechas, Dias, Nota, RegistradoPor, RegistradoEn')
+    .select('id, Desde, Hasta, Fechas, Dias, Nota, Documento, RegistradoPor, RegistradoEn')
     .eq('id_empleados', empleado.id)
     .order('Desde', { ascending: false })
   if (errorPeriodos) return NextResponse.json({ error: errorPeriodos.message }, { status: 500 })

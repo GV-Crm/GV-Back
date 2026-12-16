@@ -23,7 +23,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ uuid
   const [incapacidades, vacaciones] = await Promise.all([
     supabase
       .from('Incapacidades')
-      .select('id, Desde, Hasta, Fechas, Dias, Nota, RegistradoPor, RegistradoEn')
+      .select('id, Desde, Hasta, Fechas, Dias, Nota, Documento, RegistradoPor, RegistradoEn')
       .eq('id_empleados', empleado.id)
       .order('Desde', { ascending: false }),
     supabase.from('Vacaciones').select('Fechas').eq('id_empleados', empleado.id),

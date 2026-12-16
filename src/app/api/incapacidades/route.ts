@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { autorizar } from '@/lib/supabase/auth'
+import { registrarHistorial, usuarioDe } from '@/lib/documentos'
 import { fechaCorta as corta, fechasOcupadas, leerFechasSolicitud } from '@/lib/asistencias/solicitud-fechas'
 import { cargarHorarios } from '@/lib/asistencias/registros'
 
@@ -71,7 +72,7 @@ export async function POST(req: NextRequest) {
       Nota: nota || null,
       RegistradoPor: acceso.perfil.nombre ?? acceso.perfil.correo,
     })
-    .select('id, Desde, Hasta, Fechas, Dias, Nota, RegistradoPor, RegistradoEn')
+    .select('id, Desde, Hasta, Fechas, Dias, Nota, Documento, RegistradoPor, RegistradoEn')
     .single()
   if (errorAlta) {
     if (errorAlta.message.includes("'public.Incapacidades'")) {
@@ -80,5 +81,13 @@ export async function POST(req: NextRequest) {
     return errorRespuesta(errorAlta.message, 500)
   }
 
+  await registrarHistorial({
+    tipo: 'incapacidad',
+    idEmpleado: empleado.id,
+    referencia: data.id,
+    accion: 'alta',
+    despues: { desde: data.Desde, hasta: data.Hasta, dias: data.Dias, texto: data.Nota },
+    usuario: usuarioDe(acceso),
+  })
   return NextResponse.json(data, { status: 201 })
 }

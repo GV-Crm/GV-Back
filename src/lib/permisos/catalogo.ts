@@ -51,6 +51,24 @@ export const CATALOGO = [
     descripcion: 'Registrar y quitar las incapacidades de los trabajadores (fechas y leyenda)',
   },
   {
+    accion: 'editar',
+    recurso: 'Falta',
+    modulo: 'Asistencias',
+    descripcion: 'Editar el motivo de una falta justificada y cambiar o quitar su archivo (queda en el historial)',
+  },
+  {
+    accion: 'editar',
+    recurso: 'Vacaciones',
+    modulo: 'Asistencias',
+    descripcion: 'Editar la nota de unas vacaciones y cambiar o quitar su oficio (queda en el historial)',
+  },
+  {
+    accion: 'editar',
+    recurso: 'Incapacidad',
+    modulo: 'Asistencias',
+    descripcion: 'Editar la leyenda de una incapacidad y cambiar o quitar su comprobante (queda en el historial)',
+  },
+  {
     accion: 'gestionar',
     recurso: 'Empleado',
     modulo: 'Trabajadores',
@@ -66,7 +84,14 @@ export const CATALOGO = [
     accion: 'gestionar',
     recurso: 'DatosPersonales',
     modulo: 'Trabajadores',
-    descripcion: 'Ver y editar los datos personales de los trabajadores (CURP, RFC, NSS, contacto, domicilio y contactos de emergencia)',
+    descripcion:
+      'Ver y editar los datos personales de los trabajadores (CURP, RFC, NSS, contacto, domicilio y contactos de emergencia)',
+  },
+  {
+    accion: 'ver',
+    recurso: 'Bitacora',
+    modulo: 'Trabajadores',
+    descripcion: 'Ver quién consultó o cambió los datos personales de cada trabajador',
   },
   {
     accion: 'gestionar',
@@ -114,7 +139,13 @@ export const CATALOGO = [
     accion: 'editar',
     recurso: 'Finanzas',
     modulo: 'Finanzas',
-    descripcion: 'Registrar y cambiar cuánto se le paga a cada trabajador (mensual y semanal)',
+    descripcion: 'Registrar y cambiar cuánto se le paga (mensual y semanal) a cada trabajador, externo y proveedor',
+  },
+  {
+    accion: 'registrar',
+    recurso: 'Finanzas',
+    modulo: 'Finanzas',
+    descripcion: 'Registrar pagos a proveedores y externos, y cobros a clientes',
   },
 ] as const
 

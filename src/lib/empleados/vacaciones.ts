@@ -7,6 +7,7 @@
  *   Art. 79: si la relación termina antes de cumplir el año, le corresponden en proporción al tiempo trabajado.
  *   Art. 80: prima vacacional de al menos 25% del salario de los días de vacaciones.
  *   Art. 81: las vacaciones se deben dar dentro de los 6 meses siguientes al cumplir el año.
+ *   Art. 516: el derecho a pedirlas prescribe 1 año después de ese plazo de 6 meses.
  *
  * Fechas en formato YYYY-MM-DD (fecha de México). Aquí no se registran los días que ya tomó.
  */
@@ -68,6 +69,8 @@ export type Vacaciones = {
     aniversario: string
     /** Fecha límite para darle esas vacaciones (6 meses después del aniversario, art. 81). */
     disfrutarAntesDe: string
+    /** Desde esta fecha ya no las puede reclamar: 1 año después de la fecha límite (art. 516). */
+    prescribeEl: string
     dias: number
     /** Ya pasó la fecha límite. */
     vencido: boolean
@@ -101,6 +104,7 @@ export function calcularVacaciones(ingreso: string, hoy: string, porcentajePrima
             anioDeServicio: cumplidos,
             aniversario: ultimoAniversario,
             disfrutarAntesDe: limite,
+            prescribeEl: sumarAnios(limite, 1),
             dias: diasDeVacaciones(cumplidos),
             vencido: hoy > limite,
           }

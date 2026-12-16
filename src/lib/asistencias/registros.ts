@@ -44,7 +44,7 @@ export function cargarVacaciones(desde: string, hasta: string, idEmpleado?: numb
   return todasLasFilas<PeriodoVacaciones>((inicio, fin) => {
     let consulta = createAdminClient()
       .from('Vacaciones')
-      .select('id, id_empleados, Desde, Hasta, Fechas, Dias, Nota')
+      .select('id, id_empleados, Desde, Hasta, Fechas, Dias, Nota, Documento')
       .lte('Desde', hasta)
       .gte('Hasta', desde)
     if (idEmpleado !== undefined) consulta = consulta.eq('id_empleados', idEmpleado)
@@ -58,7 +58,7 @@ export async function cargarIncapacidades(desde: string, hasta: string, idEmplea
     return await todasLasFilas<PeriodoIncapacidad>((inicio, fin) => {
       let consulta = createAdminClient()
         .from('Incapacidades')
-        .select('id, id_empleados, Desde, Hasta, Fechas, Dias, Nota')
+        .select('id, id_empleados, Desde, Hasta, Fechas, Dias, Nota, Documento')
         .lte('Desde', hasta)
         .gte('Hasta', desde)
       if (idEmpleado !== undefined) consulta = consulta.eq('id_empleados', idEmpleado)

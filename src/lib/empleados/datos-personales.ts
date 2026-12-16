@@ -1,9 +1,11 @@
 import { createAdminClient } from '@/lib/supabase/admin'
 import { esFechaValida, hoy } from '@/lib/asistencias/calendario'
+import { cifrar, descifrar, huella } from '@/lib/cifrado'
 
 /*
  * Datos personales de los trabajadores (tabla DatosPersonales, 1 a 1 con Empleados).
- * Son datos sensibles: solo los ve y edita quien tiene el permiso "gestionar DatosPersonales".
+ * Son datos sensibles: CURP, RFC, NSS y domicilio se guardan cifrados (lib/cifrado.ts) y cada
+ * consulta o cambio queda en la bitácora (lib/empleados/bitacora.ts). Solo los ve y edita quien tiene el permiso "gestionar DatosPersonales".
  * Todos los campos son opcionales; un campo vacío se guarda como null.
  */
 
@@ -42,8 +44,7 @@ export const DATOS_VACIOS: DatosPersonales = {
 
 const MAX_SALARIO_DIARIO = 100_000
 
-const ESTADOS_CURP =
-  'AS|BC|BS|CC|CL|CM|CS|CH|DF|DG|GT|GR|HG|JC|MC|MN|MS|NT|NL|OC|PL|QT|QR|SP|SL|SR|TC|TS|TL|VZ|YN|ZS|NE'
+const ESTADOS_CURP = 'AS|BC|BS|CC|CL|CM|CS|CH|DF|DG|GT|GR|HG|JC|MC|MN|MS|NT|NL|OC|PL|QT|QR|SP|SL|SR|TC|TS|TL|VZ|YN|ZS|NE'
 const PATRON_CURP = new RegExp(
   `^[A-Z][AEIOUX][A-Z]{2}\\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\\d|3[01])[HMX](${ESTADOS_CURP})[B-DF-HJ-NP-TV-Z]{3}[A-Z\\d]\\d$`,
 )
@@ -77,7 +78,8 @@ export function leerDatosPersonales(body: unknown): { datos: DatosPersonales } |
   const b = body as Record<string, unknown>
 
   const curp = sinEspacios(texto(b.CURP)) || null
-  if (curp && !PATRON_CURP.test(curp)) return { error: 'La CURP no es válida: debe tener 18 caracteres, por ejemplo GAPM900215HDFRRR09' }
+  if (curp && !PATRON_CURP.test(curp))
+    return { error: 'La CURP no es válida: debe tener 18 caracteres, por ejemplo GAPM900215HDFRRR09' }
 
   const rfc = sinEspacios(texto(b.RFC)) || null
   if (rfc && !PATRON_RFC.test(rfc)) return { error: 'El RFC no es válido: debe tener 13 caracteres, con homoclave' }
@@ -108,7 +110,8 @@ export function leerDatosPersonales(body: unknown): { datos: DatosPersonales } |
   if (domicilio && domicilio.length > 300) return { error: 'El domicilio puede tener máximo 300 caracteres' }
 
   // Acepta 350, "350.50" o "$1,200.00".
-  const salarioTexto = typeof b.SalarioDiario === 'number' ? String(b.SalarioDiario) : texto(b.SalarioDiario).replace(/[$,\s]/g, '')
+  const salarioTexto =
+    typeof b.SalarioDiario === 'number' ? String(b.SalarioDiario) : texto(b.SalarioDiario).replace(/[$,\s]/g, '')
   const salario = salarioTexto ? Number(salarioTexto) : null
   if (salario !== null && (!Number.isFinite(salario) || salario <= 0 || salario > MAX_SALARIO_DIARIO)) {
     return { error: 'El salario diario debe ser un número mayor a 0' }
@@ -126,7 +129,8 @@ export function leerDatosPersonales(body: unknown): { datos: DatosPersonales } |
     const tel = telefono(c?.Telefono)
     if (!nombre && !parentesco && !tel) continue // Fila vacía en el formulario.
     if (!nombre || nombre.length > 120) return { error: `Contacto ${numero}: escribe su nombre (máximo 120 caracteres)` }
-    if (!parentesco || parentesco.length > 40) return { error: `Contacto ${numero}: escribe el parentesco (máximo 40 caracteres)` }
+    if (!parentesco || parentesco.length > 40)
+      return { error: `Contacto ${numero}: escribe el parentesco (máximo 40 caracteres)` }
     if (tel.length !== 10) return { error: `Contacto ${numero}: el teléfono debe tener 10 dígitos` }
     contactos.push({ Nombre: nombre, Parentesco: parentesco, Telefono: tel })
   }
@@ -146,34 +150,84 @@ export function leerDatosPersonales(body: unknown): { datos: DatosPersonales } |
   }
 }
 
+/** Campos que se guardan cifrados en la base (ver lib/cifrado.ts). */
+const CAMPOS_CIFRADOS = ['CURP', 'RFC', 'NSS', 'Domicilio'] as const
+/** Campos únicos: además de cifrados, se guarda su huella para encontrar duplicados. */
+const CAMPOS_UNICOS = ['CURP', 'RFC', 'NSS'] as const
+const COLUMNA_HUELLA = { CURP: 'CURPHuella', RFC: 'RFCHuella', NSS: 'NSSHuella' } as const
+
+type Fila = Record<string, unknown>
+
+/** Descifra lo que viene de la base para mandarlo al frontend. */
+export function descifrarFila<T extends Fila>(fila: T): T {
+  const copia: Fila = { ...fila }
+  for (const campo of CAMPOS_CIFRADOS) {
+    if (campo in copia) copia[campo] = descifrar((copia[campo] as string | null) ?? null)
+  }
+  return copia as T
+}
+
+/** Lee los datos personales ya descifrados, o null si todavía no se capturan. */
+export async function leerDatosGuardados(idEmpleado: number) {
+  const { data, error } = await createAdminClient()
+    .from('DatosPersonales')
+    .select(COLUMNAS_DATOS_PERSONALES)
+    .eq('id_empleados', idEmpleado)
+    .maybeSingle()
+  if (error) throw new Error(error.message)
+  return data ? descifrarFila(data as Fila) : null
+}
+
+/** Nombres de los campos que cambian entre lo guardado y lo nuevo (para la bitácora; nunca los valores). */
+export function camposCambiados(antes: Fila | null, despues: DatosPersonales): string[] {
+  return (Object.keys(DATOS_VACIOS) as (keyof DatosPersonales)[]).filter((campo) => {
+    const previo = antes?.[campo] ?? DATOS_VACIOS[campo]
+    return JSON.stringify(previo ?? null) !== JSON.stringify(despues[campo] ?? null)
+  })
+}
+
 /**
  * ¿Ya hay otro trabajador con la misma CURP, RFC o NSS? Devuelve el motivo, o null si no.
  * Así se evita registrar dos veces a la misma persona. `idEmpleado` es el trabajador que se está editando.
+ * Se busca por la huella, porque el valor está cifrado.
  */
 export async function motivoDeDuplicado(datos: DatosPersonales, idEmpleado?: number): Promise<string | null> {
-  const campos = (['CURP', 'RFC', 'NSS'] as const).filter((campo) => datos[campo])
+  const campos = CAMPOS_UNICOS.filter((campo) => datos[campo])
   if (campos.length === 0) return null
+  const huellas = Object.fromEntries(campos.map((campo) => [campo, huella(datos[campo])]))
 
+  // También se compara el valor sin cifrar, por si quedan filas viejas que todavía no se migran.
+  const filtros = campos.flatMap((campo) => [`${COLUMNA_HUELLA[campo]}.eq.${huellas[campo]}`, `${campo}.eq.${datos[campo]}`])
   let consulta = createAdminClient()
     .from('DatosPersonales')
-    .select('id_empleados, CURP, RFC, NSS, Empleados(Nombre)')
-    .or(campos.map((campo) => `${campo}.eq.${datos[campo]}`).join(','))
+    .select('id_empleados, CURP, RFC, NSS, CURPHuella, RFCHuella, NSSHuella, Empleados(Nombre)')
+    .or(filtros.join(','))
   if (idEmpleado !== undefined) consulta = consulta.neq('id_empleados', idEmpleado)
 
   const { data, error } = await consulta.limit(1).maybeSingle()
   if (error) throw new Error(error.message)
   if (!data) return null
 
-  const campo = campos.find((c) => data[c] === datos[c]) ?? campos[0]
-  const empleado = data.Empleados as unknown as { Nombre: string } | null
-  return `Ya hay un trabajador registrado con ese ${campo}: ${empleado?.Nombre ?? `id ${data.id_empleados}`}`
+  const fila = data as Fila
+  const campo = campos.find((c) => fila[COLUMNA_HUELLA[c]] === huellas[c] || fila[c] === datos[c]) ?? campos[0]
+  const empleado = fila.Empleados as { Nombre: string } | null
+  return `Ya hay un trabajador registrado con ese ${campo}: ${empleado?.Nombre ?? `id ${fila.id_empleados}`}`
 }
 
-/** Guarda (o reemplaza) los datos personales de un trabajador. */
+/** Guarda (o reemplaza) los datos personales de un trabajador. CURP, RFC, NSS y domicilio van cifrados. */
 export async function guardarDatosPersonales(idEmpleado: number, datos: DatosPersonales, correoQuienEdita: string) {
+  const fila: Fila = {
+    id_empleados: idEmpleado,
+    ...datos,
+    ActualizadoEn: new Date().toISOString(),
+    ActualizadoPor: correoQuienEdita,
+  }
+  for (const campo of CAMPOS_CIFRADOS) fila[campo] = cifrar(datos[campo])
+  for (const campo of CAMPOS_UNICOS) fila[COLUMNA_HUELLA[campo]] = huella(datos[campo])
+
   const { data, error } = await createAdminClient()
     .from('DatosPersonales')
-    .upsert({ id_empleados: idEmpleado, ...datos, ActualizadoEn: new Date().toISOString(), ActualizadoPor: correoQuienEdita })
+    .upsert(fila)
     .select(COLUMNAS_DATOS_PERSONALES)
     .single()
   if (error) {
@@ -181,7 +235,7 @@ export async function guardarDatosPersonales(idEmpleado: number, datos: DatosPer
     if (error.code === '23505') throw new DuplicadoError('Ya hay un trabajador registrado con esa CURP, RFC o NSS')
     throw new Error(error.message)
   }
-  return data
+  return descifrarFila(data as Fila)
 }
 
 export class DuplicadoError extends Error {}

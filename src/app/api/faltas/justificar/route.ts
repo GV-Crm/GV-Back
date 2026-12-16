@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { autorizar } from '@/lib/supabase/auth'
+import { registrarHistorial, usuarioDe } from '@/lib/documentos'
 import {
   checadasComoRegistros,
   esFaltaRegistrada,
@@ -117,6 +118,22 @@ export async function POST(req: NextRequest) {
       .in('id', filasDeFalta.map((a) => a.id))
   }
   if (resultado.error) return errorRespuesta(resultado.error.message, 500)
+
+  const antes = filasDeFalta.find((a) => a.Justificacion)
+  const motivoAntes = antes?.Justificacion ?? null
+  const documento = filasDeFalta.find((a) => a.Documento)?.Documento ?? null
+  if (justificada ? motivoAntes !== motivo : motivoAntes !== null) {
+    await registrarHistorial({
+      tipo: 'falta',
+      idEmpleado: empleado.id,
+      referencia: fecha,
+      accion: !justificada ? 'baja' : motivoAntes ? 'edicion' : 'alta',
+      antes: motivoAntes ? { texto: motivoAntes, documento } : null,
+      despues: justificada ? { texto: motivo } : null,
+      documento,
+      usuario: usuarioDe(acceso),
+    })
+  }
 
   return NextResponse.json({ fecha, justificada, motivo: justificada ? motivo : null })
 }

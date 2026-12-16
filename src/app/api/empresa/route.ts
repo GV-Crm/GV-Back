@@ -79,7 +79,9 @@ function leerDatosEmpresa(body: unknown): { datos: DatosEmpresa } | { error: str
   const primaTexto = typeof b.PrimaVacacional === 'number' ? String(b.PrimaVacacional) : texto(b.PrimaVacacional).replace('%', '')
   const prima = primaTexto ? Number(primaTexto) : PRIMA_VACACIONAL_MINIMA
   if (!Number.isFinite(prima) || prima < PRIMA_VACACIONAL_MINIMA || prima > 100) {
-    return { error: `La prima vacacional debe ser de ${PRIMA_VACACIONAL_MINIMA}% a 100% (la ley pide al menos ${PRIMA_VACACIONAL_MINIMA}%)` }
+    return {
+      error: `La prima vacacional debe ser de ${PRIMA_VACACIONAL_MINIMA}% a 100% (la ley pide al menos ${PRIMA_VACACIONAL_MINIMA}%)`,
+    }
   }
 
   return {

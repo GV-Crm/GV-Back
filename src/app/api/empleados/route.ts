@@ -1,10 +1,14 @@
-import { NextResponse, type NextRequest} from 'next/server'
+import { NextResponse, type NextRequest } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { autorizar, sinPermiso } from '@/lib/supabase/auth'
 import { esFechaValida } from '@/lib/asistencias/calendario'
 import { HORARIO_GENERAL, textoHora } from '@/lib/asistencias/jornada'
 import { areaDelCatalogo, limpiarNombreArea } from '@/lib/empleados/areas'
+import { leerTipoContrato } from '@/lib/empleados/contrato'
+import { leerPuesto } from '@/lib/empleados/puesto'
+import { registrarAcceso } from '@/lib/empleados/bitacora'
 import {
+  camposCambiados,
   DuplicadoError,
   guardarDatosPersonales,
   leerDatosPersonales,
@@ -30,15 +34,15 @@ export async function GET(req: NextRequest) {
 
   const { data, error } = await query
 
-    if (error) {
-        return NextResponse.json({ error: error.message }, { status: 500 })
-    }
+  if (error) {
+    return NextResponse.json({ error: error.message }, { status: 500 })
+  }
 
-    return NextResponse.json(data)
+  return NextResponse.json(data)
 }
 
 /**
- * Alta de un trabajador. Body: `{ Nombre, Area, Ingreso: 'YYYY-MM-DD', DatosPersonales? }`.
+ * Alta de un trabajador. Body: `{ Nombre, Area, Ingreso: 'YYYY-MM-DD', TipoContrato?, Puesto?, DatosPersonales? }`.
  * La base le asigna su `PinChecador` (el ID con el que se registra en el checador).
  * `DatosPersonales` es opcional y requiere además el permiso "gestionar DatosPersonales".
  */
@@ -63,6 +67,10 @@ export async function POST(req: NextRequest) {
   if (!esFechaValida(ingreso)) {
     return NextResponse.json({ error: 'La fecha de ingreso debe tener formato YYYY-MM-DD' }, { status: 400 })
   }
+  const contrato = leerTipoContrato(body?.TipoContrato)
+  if ('error' in contrato) return NextResponse.json({ error: contrato.error }, { status: 400 })
+  const puesto = leerPuesto(body?.Puesto)
+  if ('error' in puesto) return NextResponse.json({ error: puesto.error }, { status: 400 })
 
   // Los datos personales se revisan antes de crear al trabajador, para no darlo de alta si ya existe.
   let datosPersonales: DatosPersonales | null = null
@@ -78,7 +86,14 @@ export async function POST(req: NextRequest) {
   const supabase = createAdminClient()
   const { data, error } = await supabase
     .from('Empleados')
-    .insert({ Nombre: nombre, Area: area, Ingreso: ingreso, Activo: true })
+    .insert({
+      Nombre: nombre,
+      Area: area,
+      Ingreso: ingreso,
+      Activo: true,
+      TipoContrato: contrato.valor ?? null,
+      Puesto: puesto.valor ?? null,
+    })
     .select()
     .single()
 
@@ -87,6 +102,7 @@ export async function POST(req: NextRequest) {
   if (datosPersonales) {
     try {
       await guardarDatosPersonales(data.id, datosPersonales, acceso.perfil.correo)
+      await registrarAcceso(req, acceso.perfil, data.id, 'alta', { campos: camposCambiados(null, datosPersonales) })
     } catch (err) {
       // Sin transacciones en el cliente de Supabase: si fallan los datos personales, se deshace el alta.
       await supabase.from('Empleados').delete().eq('id', data.id)
