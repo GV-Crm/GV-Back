@@ -3,6 +3,8 @@
 -- Pégalo completo en el SQL Editor del Supabase de producción y córrelo una sola vez.
 --
 -- Es la unión, en el orden correcto, de estos archivos de supabase/migraciones:
+--   0. 2026-12-03_incapacidades.sql, 2026-12-03_horarios_empleado.sql,
+--      2026-12-03_checadas_manuales.sql y 2026-12-03_sueldos.sql (producción no las tenía)
 --   1. 2026-12-08_finanzas_movimientos.sql
 --   2. 2026-12-08_finanzas_creditos_apartados.sql
 --   3. 2026-12-12_contratos_documentos.sql
@@ -16,8 +18,15 @@
 -- Va dentro de una transacción: si algo falla, no se aplica nada.
 -- Todo usa "if not exists", así que es seguro aunque alguna parte ya estuviera.
 --
--- OJO: la parte del PIN cambia el PIN de checador de TODOS los trabajadores a 6 dígitos.
--- Las marcas que lleguen con el PIN viejo se traducen solas al nuevo, pero hay que
+-- No borra ni vacía ninguna tabla ni columna con información. Lo único que cambia de datos que ya
+-- existen es el PIN de checador, y el valor anterior siempre queda guardado:
+--   * Empleados: el PIN viejo pasa a "PinAnterior".
+--   * MarcasChecador: el PIN con el que llegó cada marca pasa a "PINOriginal".
+--
+-- Antes de correrlo, corre respaldo_produccion_2026-12-16.sql (copia todas las tablas).
+--
+-- OJO: la parte del PIN cambia el PIN de checador de los trabajadores que no tengan uno válido de
+-- 6 dígitos. Las marcas que lleguen con el PIN viejo se traducen solas al nuevo, pero hay que
 -- volver a dar de alta a cada trabajador en el checador con su PIN nuevo.
 -- =====================================================================================
 
@@ -28,13 +37,152 @@ do $$
 declare
   t text;
 begin
-  foreach t in array array['Empleados', 'Asistencias', 'Vacaciones', 'Incapacidades', 'DatosPersonales', 'MarcasChecador', 'Empresa'] loop
+  foreach t in array array['Empleados', 'Asistencias', 'Vacaciones', 'DatosPersonales', 'MarcasChecador', 'Empresa'] loop
     if to_regclass('public."' || t || '"') is null then
       raise exception 'Falta la tabla %: corre antes las migraciones anteriores de supabase/migraciones', t;
     end if;
   end loop;
 end;
 $$;
+
+-- ------------------------------------------------------------------
+-- 2026-12-03_incapacidades.sql
+-- ------------------------------------------------------------------
+-- =====================================================================================================
+-- Incapacidades. Correr UNA VEZ en un proyecto que ya tiene schema.sql (SQL Editor → Run).
+-- Los proyectos nuevos no lo necesitan: schema.sql ya lo incluye.
+-- =====================================================================================================
+
+-- Igual que Vacaciones: días seguidos o salteados (laborables). Esos días el trabajador no cuenta con falta.
+create table if not exists public."Incapacidades" (
+  id bigint generated always as identity primary key,
+  id_empleados bigint not null references public."Empleados"(id) on delete cascade,
+  "Desde" date not null,
+  "Hasta" date not null,
+  "Dias" smallint not null check ("Dias" > 0),
+  "Nota" text,
+  "RegistradoPor" text,
+  "RegistradoEn" timestamptz not null default now(),
+  "Fechas" date[] not null,
+  constraint "Incapacidades_check" check ("Hasta" >= "Desde"),
+  constraint "Incapacidades_Dias_igual_a_Fechas" check ("Dias" = cardinality("Fechas"))
+);
+create index if not exists "Incapacidades_empleado_fechas" on public."Incapacidades" (id_empleados, "Desde", "Hasta");
+
+comment on table public."Incapacidades" is 'Incapacidades (días seguidos o salteados). En el calendario esos días son "incapacidad", no falta.';
+comment on column public."Incapacidades"."Desde" is 'Primer día de "Fechas".';
+comment on column public."Incapacidades"."Hasta" is 'Último día de "Fechas".';
+comment on column public."Incapacidades"."Dias" is 'Cuántos días tiene "Fechas".';
+comment on column public."Incapacidades"."Nota" is 'Leyenda de la incapacidad: motivo, folio del IMSS, etc.';
+comment on column public."Incapacidades"."RegistradoPor" is 'Nombre (o correo) de la cuenta que la registró.';
+comment on column public."Incapacidades"."Fechas" is 'Días exactos de incapacidad (laborables, sin repetir, en orden). Pueden ser salteados.';
+
+alter table public."Incapacidades" enable row level security;
+
+-- ------------------------------------------------------------------
+-- 2026-12-03_horarios_empleado.sql
+-- ------------------------------------------------------------------
+-- =====================================================================================================
+-- Horario de cada trabajador. Correr UNA VEZ en un proyecto que ya tiene schema.sql (SQL Editor → Run).
+-- Los proyectos nuevos no lo necesitan: schema.sql ya lo incluye.
+-- CREA una tabla nueva y le asigna a cada trabajador el horario general (el que se usaba para todos):
+-- no cambia ni borra ninguna de las tablas que ya existen.
+-- =====================================================================================================
+
+-- Una fila por trabajador, por fecha desde la que aplica y por día de la semana (0 = domingo … 6 = sábado).
+-- Un día sin Entrada ni Salida es de descanso. Cambiar el horario agrega otra "versión" (otra VigenteDesde):
+-- así los días anteriores se siguen calificando con el horario que tenían.
+create table if not exists public."HorariosEmpleado" (
+  id_empleados bigint not null references public."Empleados"(id) on delete cascade,
+  "VigenteDesde" date not null,
+  "DiaSemana" smallint not null check ("DiaSemana" between 0 and 6),
+  "Entrada" time,
+  "Salida" time,
+  "RegistradoPor" text,
+  "RegistradoEn" timestamptz not null default now(),
+  primary key (id_empleados, "VigenteDesde", "DiaSemana"),
+  constraint "HorariosEmpleado_entrada_y_salida" check (("Entrada" is null) = ("Salida" is null)),
+  constraint "HorariosEmpleado_salida_despues" check ("Entrada" is null or "Salida" > "Entrada")
+);
+
+comment on table public."HorariosEmpleado" is 'Horario de entrada y salida de cada trabajador por día de la semana, desde VigenteDesde hasta la siguiente versión. Sin filas se usa el general (L-V 8 a 18, S 8 a 14).';
+comment on column public."HorariosEmpleado"."VigenteDesde" is 'Primer día en que aplica este horario.';
+comment on column public."HorariosEmpleado"."DiaSemana" is '0 = domingo, 1 = lunes … 6 = sábado.';
+comment on column public."HorariosEmpleado"."Entrada" is 'Hora de entrada (hora de México). Sin entrada ni salida = día de descanso.';
+comment on column public."HorariosEmpleado"."Salida" is 'Hora de salida (hora de México). Debe ser después de la entrada.';
+comment on column public."HorariosEmpleado"."RegistradoPor" is 'Nombre (o correo) de la cuenta que lo asignó.';
+
+alter table public."HorariosEmpleado" enable row level security;
+
+-- A cada trabajador se le asigna el horario general desde su ingreso.
+insert into public."HorariosEmpleado" (id_empleados, "VigenteDesde", "DiaSemana", "Entrada", "Salida", "RegistradoPor")
+select e.id, coalesce(e."Ingreso", date '2000-01-01'), d.dia, d.entrada, d.salida, 'Horario general'
+from public."Empleados" e
+cross join (values
+  (0, null::time, null::time),
+  (1, time '08:00', time '18:00'),
+  (2, time '08:00', time '18:00'),
+  (3, time '08:00', time '18:00'),
+  (4, time '08:00', time '18:00'),
+  (5, time '08:00', time '18:00'),
+  (6, time '08:00', time '14:00')
+) as d(dia, entrada, salida)
+on conflict do nothing;
+
+-- ------------------------------------------------------------------
+-- 2026-12-03_checadas_manuales.sql
+-- ------------------------------------------------------------------
+-- =====================================================================================================
+-- Checadas a mano. Correr UNA VEZ en un proyecto que ya tiene schema.sql (SQL Editor → Run).
+-- Los proyectos nuevos no lo necesitan: schema.sql ya lo incluye.
+-- Solo CREA una tabla nueva: no cambia ni borra ninguna de las que ya existen.
+-- =====================================================================================================
+
+-- Cuando el checador falla, alguien con permiso registra desde GV One la entrada, la salida o el tiempo extra.
+-- Cada fila es una checada; el sistema las cuenta igual que las del checador.
+create table if not exists public."ChecadasManuales" (
+  id bigint generated always as identity primary key,
+  id_empleados bigint not null references public."Empleados"(id) on delete cascade,
+  "FechaHora" timestamptz not null,
+  "Tipo" text not null check ("Tipo" in ('entrada', 'salida', 'inicio_extra', 'fin_extra')),
+  "Motivo" text not null,
+  "RegistradoPor" text,
+  "RegistradoEn" timestamptz not null default now()
+);
+create index if not exists "ChecadasManuales_empleado_fecha" on public."ChecadasManuales" (id_empleados, "FechaHora");
+
+comment on table public."ChecadasManuales" is 'Checadas registradas a mano desde GV One cuando el checador falló. Cuentan igual que las del checador.';
+comment on column public."ChecadasManuales"."Tipo" is 'entrada, salida, inicio_extra o fin_extra (inicio y fin del tiempo extra).';
+comment on column public."ChecadasManuales"."Motivo" is 'Por qué se registró a mano (p. ej. el checador no reconoció su huella).';
+comment on column public."ChecadasManuales"."RegistradoPor" is 'Nombre (o correo) de la cuenta que la registró.';
+
+alter table public."ChecadasManuales" enable row level security;
+
+-- ------------------------------------------------------------------
+-- 2026-12-03_sueldos.sql
+-- ------------------------------------------------------------------
+-- =====================================================================================================
+-- Sueldos. Correr UNA VEZ en un proyecto que ya tiene schema.sql (SQL Editor → Run).
+-- Los proyectos nuevos no lo necesitan: schema.sql ya lo incluye.
+-- Solo CREA una tabla nueva: no cambia ni borra ninguna de las que ya existen.
+-- =====================================================================================================
+
+-- Cuánto se le paga a cada trabajador (1 a 1 con Empleados). Se ve y se edita en Finanzas.
+create table if not exists public."Sueldos" (
+  id_empleados bigint primary key references public."Empleados"(id) on delete cascade,
+  "SueldoMensual" numeric(12, 2) not null check ("SueldoMensual" >= 0),
+  "SueldoSemanal" numeric(12, 2) not null check ("SueldoSemanal" >= 0),
+  "ActualizadoEn" timestamptz not null default now(),
+  "ActualizadoPor" text
+);
+
+comment on table public."Sueldos" is 'Cuánto se le paga a cada trabajador, al mes y a la semana (pesos MXN). Se edita en Finanzas.';
+comment on column public."Sueldos"."SueldoMensual" is 'Pago mensual en pesos.';
+comment on column public."Sueldos"."SueldoSemanal" is 'Pago semanal en pesos.';
+comment on column public."Sueldos"."ActualizadoPor" is 'Nombre (o correo) de la cuenta que lo cambió por última vez.';
+
+alter table public."Sueldos" enable row level security;
+
 
 -- ------------------------------------------------------------------
 -- 2026-12-08_finanzas_movimientos.sql
@@ -264,15 +412,22 @@ declare
 begin
   loop
     pin := 100000 + floor(random() * 900000)::int;
+    -- Que no lo tenga nadie, ni aparezca ya en marcas del checador (de alguien no registrado).
     if public.pin_checador_valido(pin)
-      and not exists (select 1 from public."Empleados" where "PinChecador" = pin or "PinAnterior" = pin) then
+      and not exists (select 1 from public."Empleados" where "PinChecador" = pin or "PinAnterior" = pin)
+      and not exists (select 1 from public."MarcasChecador" where "PIN" = pin::text) then
       return pin;
     end if;
   end loop;
 end;
 $$;
 
--- Los que no cumplen: PIN nuevo, el viejo a PinAnterior y sus marcas al PIN nuevo.
+-- Para no perder información: cada marca guarda el PIN con el que llegó originalmente.
+alter table public."MarcasChecador" add column if not exists "PINOriginal" text;
+comment on column public."MarcasChecador"."PINOriginal" is 'PIN con el que llegó la marca, si después se pasó al PIN nuevo de 6 dígitos. null = no se cambió.';
+
+-- Los que no cumplen: PIN nuevo, el viejo a PinAnterior y sus marcas al PIN nuevo
+-- (el PIN viejo de cada marca queda en PINOriginal).
 do $$
 declare
   e record;
@@ -281,7 +436,9 @@ begin
   for e in select id, "PinChecador" from public."Empleados" where not public.pin_checador_valido("PinChecador") order by id loop
     nuevo := public.generar_pin_checador();
     update public."Empleados" set "PinAnterior" = e."PinChecador", "PinChecador" = nuevo where id = e.id;
-    update public."MarcasChecador" set "PIN" = nuevo::text where "PIN" = e."PinChecador"::text;
+    update public."MarcasChecador"
+       set "PINOriginal" = coalesce("PINOriginal", "PIN"), "PIN" = nuevo::text
+     where "PIN" = e."PinChecador"::text;
   end loop;
 end;
 $$;
@@ -300,6 +457,7 @@ begin
   if NEW."PIN" ~ '^\d+$' and not exists (select 1 from public."Empleados" where "PinChecador"::text = NEW."PIN") then
     select "PinChecador" into nuevo from public."Empleados" where "PinAnterior"::text = NEW."PIN";
     if nuevo is not null then
+      NEW."PINOriginal" := NEW."PIN";
       NEW."PIN" := nuevo::text;
     end if;
   end if;
@@ -366,6 +524,11 @@ alter table public."DatosPersonales"
   add column if not exists "NSSHuella" text;
 
 -- Los índices únicos sobre el valor ya no sirven (el valor cifrado cambia cada vez): pasan a la huella.
+-- Solo se quita la regla de "no repetir"; los datos no se tocan. Por si en producción se crearon como
+-- constraint y no como índice, se quitan de las dos formas.
+alter table public."DatosPersonales" drop constraint if exists "DatosPersonales_CURP_key";
+alter table public."DatosPersonales" drop constraint if exists "DatosPersonales_RFC_key";
+alter table public."DatosPersonales" drop constraint if exists "DatosPersonales_NSS_key";
 drop index if exists public."DatosPersonales_CURP_key";
 drop index if exists public."DatosPersonales_RFC_key";
 drop index if exists public."DatosPersonales_NSS_key";
