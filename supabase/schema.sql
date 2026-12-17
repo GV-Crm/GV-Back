@@ -54,8 +54,10 @@ declare
 begin
   loop
     pin := 100000 + floor(random() * 900000)::int;
+    -- Que no lo tenga nadie, ni aparezca ya en marcas del checador (de alguien no registrado).
     if public.pin_checador_valido(pin)
-      and not exists (select 1 from public."Empleados" where "PinChecador" = pin or "PinAnterior" = pin) then
+      and not exists (select 1 from public."Empleados" where "PinChecador" = pin or "PinAnterior" = pin)
+      and not exists (select 1 from public."MarcasChecador" where "PIN" = pin::text) then
       return pin;
     end if;
   end loop;
@@ -397,6 +399,7 @@ create table public."MarcasChecador" (
   "RecibidoEn" timestamptz not null default now(),
   "Evento" smallint,
   "Indice" integer,
+  "PINOriginal" text,
   constraint "MarcasChecador_unica" unique ("SN", "PIN", "FechaHora")
 );
 create index "MarcasChecador_fecha" on public."MarcasChecador" ("FechaHora" desc);
@@ -406,6 +409,7 @@ comment on column public."MarcasChecador"."Estado" is '0 entrada, 1 salida, 2 in
 comment on column public."MarcasChecador"."Verificacion" is 'Cómo se identificó: 0 contraseña, 1 huella, 4 tarjeta, 15 rostro, 25 palma (según el equipo).';
 comment on column public."MarcasChecador"."Evento" is 'Solo equipos de control de acceso (rtlog): código de evento del equipo. Observado: 3 = verificación correcta.';
 comment on column public."MarcasChecador"."Indice" is 'Solo equipos de control de acceso (rtlog): consecutivo del registro dentro del equipo.';
+comment on column public."MarcasChecador"."PINOriginal" is 'PIN con el que llegó la marca, si después se pasó al PIN nuevo de 6 dígitos. null = no se cambió.';
 
 -- ---------- Datos de la empresa (un solo renglón) ----------
 create table public."Empresa" (
@@ -471,6 +475,7 @@ begin
   if NEW."PIN" ~ '^\d+$' and not exists (select 1 from public."Empleados" where "PinChecador"::text = NEW."PIN") then
     select "PinChecador" into nuevo from public."Empleados" where "PinAnterior"::text = NEW."PIN";
     if nuevo is not null then
+      NEW."PINOriginal" := NEW."PIN";
       NEW."PIN" := nuevo::text;
     end if;
   end if;
